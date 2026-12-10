@@ -1,0 +1,117 @@
+class_name UiKit
+## Shared UI helpers: fonts, outlined labels, chunky buttons, item icons.
+
+static var title_font: Font
+static var body_font: Font
+
+static func fonts() -> void:
+	if title_font == null:
+		title_font = Game.title_font
+		body_font = load("res://assets/fonts/Nunito.ttf")
+
+static func label(text: String, size: int, color := Color.WHITE, outline := 10, title := true) -> Label:
+	fonts()
+	var l := Label.new()
+	l.text = text
+	var ls := LabelSettings.new()
+	ls.font = title_font if title else body_font
+	ls.font_size = size
+	ls.font_color = color
+	ls.outline_size = outline
+	ls.outline_color = Color.html("2a1404")
+	if outline > 0:
+		ls.shadow_size = 0
+		ls.shadow_color = Color(0, 0, 0, 0.35)
+		ls.shadow_offset = Vector2(0, 4)
+	l.label_settings = ls
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+static func button(text: String, color := Color.html("ff8a1f"), size := 30, min_w := 240.0) -> Button:
+	fonts()
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(min_w, 64)
+	b.add_theme_font_override("font", title_font)
+	b.add_theme_font_size_override("font_size", size)
+	b.add_theme_color_override("font_color", Color.WHITE)
+	b.add_theme_color_override("font_outline_color", color.darkened(0.55))
+	b.add_theme_constant_override("outline_size", 8)
+	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var sb := StyleBoxFlat.new()
+		var c := color
+		if st == "hover" or st == "focus":
+			c = color.lightened(0.12)
+		elif st == "pressed":
+			c = color.darkened(0.1)
+		elif st == "disabled":
+			c = Color(0.4, 0.4, 0.45)
+		sb.bg_color = c
+		sb.set_corner_radius_all(32)
+		sb.border_width_bottom = 2 if st == "pressed" else 7
+		sb.border_color = c.darkened(0.4)
+		sb.content_margin_left = 22
+		sb.content_margin_right = 22
+		sb.content_margin_top = 6
+		sb.content_margin_bottom = 6
+		if st == "focus":
+			sb.border_width_left = 3
+			sb.border_width_right = 3
+			sb.border_width_top = 3
+			sb.border_color = Color.html("ffcf3a")
+		b.add_theme_stylebox_override(st, sb)
+	b.pressed.connect(func(): Sfx.play("click", -4.0))
+	return b
+
+static func panel(color := Color(0.03, 0.1, 0.16, 0.72), radius := 22) -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 16
+	sb.content_margin_bottom = 16
+	p.add_theme_stylebox_override("panel", sb)
+	return p
+
+## draws an item icon centred at c with radius r on canvas item ci
+static func draw_item(ci: CanvasItem, item: String, c: Vector2, r: float) -> void:
+	fonts()
+	match item:
+		"racheta":
+			var body := PackedVector2Array([c + Vector2(0, -r), c + Vector2(r * 0.38, -r * 0.35), c + Vector2(r * 0.38, r * 0.5), c + Vector2(-r * 0.38, r * 0.5), c + Vector2(-r * 0.38, -r * 0.35)])
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.38, r * 0.1), c + Vector2(-r * 0.75, r * 0.7), c + Vector2(-r * 0.38, r * 0.55)]), Color.html("ffcf3a"))
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(r * 0.38, r * 0.1), c + Vector2(r * 0.75, r * 0.7), c + Vector2(r * 0.38, r * 0.55)]), Color.html("ffcf3a"))
+			ci.draw_colored_polygon(body, Color.html("e8392b"))
+			ci.draw_polyline(body + PackedVector2Array([body[0]]), Color.WHITE, 3.0)
+			ci.draw_circle(c + Vector2(0, -r * 0.2), r * 0.15, Color.html("bfe8ff"))
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.25, r * 0.55), c + Vector2(r * 0.25, r * 0.55), c + Vector2(0, r)]), Color.html("ff8a1f"))
+		"bomba":
+			ci.draw_circle(c + Vector2(-r * 0.1, r * 0.15), r * 0.7, Color.html("2a2d36"))
+			ci.draw_arc(c + Vector2(-r * 0.1, r * 0.15), r * 0.7, 0, TAU, 32, Color.WHITE, 3.0)
+			ci.draw_circle(c + Vector2(-r * 0.35, -r * 0.1), r * 0.16, Color.html("5a5f6e"))
+			ci.draw_line(c + Vector2(r * 0.3, -r * 0.35), c + Vector2(r * 0.6, -r * 0.7), Color.html("c9a45a"), 5.0)
+			ci.draw_circle(c + Vector2(r * 0.65, -r * 0.78), r * 0.16, Color.html("ffcf3a"))
+		"tnt":
+			var rect := Rect2(c - Vector2(r * 0.8, r * 0.8), Vector2(r * 1.6, r * 1.6))
+			ci.draw_rect(rect, Color.html("d9452b"))
+			ci.draw_rect(rect, Color.html("7a1d0e"), false, 5.0)
+			ci.draw_rect(Rect2(c - Vector2(r * 0.72, r * 0.3), Vector2(r * 1.44, r * 0.6)), Color.html("ffd23a"))
+			ci.draw_string(title_font, c + Vector2(-r * 0.62, r * 0.2), "TNT", HORIZONTAL_ALIGNMENT_CENTER, r * 1.24, int(r * 0.55), Color.html("1b1b1b"))
+		"turbo":
+			for k in 2:
+				var o := Vector2(-r * 0.45 + k * r * 0.6, 0)
+				ci.draw_colored_polygon(PackedVector2Array([c + o + Vector2(-r * 0.3, -r * 0.7), c + o + Vector2(r * 0.3, 0), c + o + Vector2(-r * 0.3, r * 0.7), c + o + Vector2(-r * 0.05, 0)]), Color.html("ffcf3a"))
+		"scut":
+			ci.draw_circle(c, r * 0.85, Color(0.5, 0.9, 1.0, 0.45))
+			ci.draw_arc(c, r * 0.85, 0, TAU, 40, Color.html("bff4ff"), 4.0)
+			ci.draw_arc(c, r * 0.55, PI * 1.05, PI * 1.5, 12, Color.WHITE, 4.0)
+		"spirit":
+			var pts := PackedVector2Array()
+			for k in 24:
+				var a := k / 24.0 * TAU
+				pts.append(c + Vector2(cos(a) * r * 0.45, sin(a) * r * 0.85).rotated(0.6))
+			ci.draw_circle(c, r * 0.95, Color(0.5, 1.0, 0.4, 0.25))
+			ci.draw_colored_polygon(pts, Color.html("6ee35f"))
+			ci.draw_line(c + Vector2(-r * 0.4, r * 0.6), c + Vector2(r * 0.4, -r * 0.6), Color.html("2c8a2a"), 3.0)

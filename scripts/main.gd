@@ -1,0 +1,520 @@
+extends Node
+## App flow: menus (title, character, track, cup, settings), race lifecycle, results, cup standings.
+
+var ui: CanvasLayer
+var screen: Control
+var race: Race
+var bg: Node3D
+var bg_cam: Camera3D
+var bg_kart: Kart
+var bg_track: Track
+var t := 0.0
+var pending_mode := "race"
+var test := {}
+
+func _ready() -> void:
+	_inputs()
+	get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	ui = CanvasLayer.new()
+	ui.layer = 10
+	ui.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(ui)
+	_build_bg()
+	show_title()
+	Sfx.play_music("menu")
+	for a in OS.get_cmdline_user_args():
+		var kv: PackedStringArray = a.trim_prefix("--").split("=")
+		test[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	if test.has("race"):
+		start_race(test.get("mode", "race"), int(test["race"]))
+		race.autopilot = test.has("auto")
+	if test.has("scale"):
+		Engine.time_scale = float(test["scale"])
+	if test.has("secs"):
+		_run_test()
+
+func _run_test() -> void:
+	var secs := float(test["secs"])
+	var shots := int(test.get("shots", "1"))
+	for i in shots:
+		await get_tree().create_timer(secs / shots).timeout
+		if race:
+			var ks := []
+			for k in race.karts:
+				ks.append("%s L%d i%d %s" % [k.ch["name"], k.lap, k.idx, "F" if k.fin else ""])
+			print("T=%.1f state=%s %s" % [race.race_t, race.state, ", ".join(ks)])
+		if test.has("shot"):
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png("%s_%d.png" % [test["shot"], i])
+	get_tree().quit()
+
+func _inputs() -> void:
+	var map := {
+		"left": [KEY_LEFT, KEY_A], "right": [KEY_RIGHT, KEY_D], "gas": [KEY_UP, KEY_W],
+		"brake": [KEY_DOWN, KEY_S], "drift": [KEY_SPACE, KEY_SHIFT], "item": [KEY_E, KEY_CTRL, KEY_X], "pause": [KEY_ESCAPE, KEY_P],
+	}
+	var pad := {"drift": [JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_B], "item": [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_X], "gas": [JOY_BUTTON_A], "brake": [JOY_BUTTON_Y], "pause": [JOY_BUTTON_START]}
+	for a in map:
+		if not InputMap.has_action(a):
+			InputMap.add_action(a, 0.25)
+		for k in map[a]:
+			var e := InputEventKey.new()
+			e.physical_keycode = k
+			InputMap.action_add_event(a, e)
+		for b in pad.get(a, []):
+			var j := InputEventJoypadButton.new()
+			j.button_index = b
+			InputMap.action_add_event(a, j)
+	for pair in [["left", -1.0], ["right", 1.0]]:
+		var m := InputEventJoypadMotion.new()
+		m.axis = JOY_AXIS_LEFT_X
+		m.axis_value = pair[1]
+		InputMap.action_add_event(pair[0], m)
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e.is_action_pressed("pause") and race and not get_tree().paused:
+		_pause()
+
+# ---------------------------------------------------------------- 3D menu background
+func _build_bg() -> void:
+	bg = Node3D.new()
+	add_child(bg)
+	bg_track = Track.new()
+	bg.add_child(bg_track)
+	bg_track.build(TrackData.TRACKS[0])
+	bg_cam = Camera3D.new()
+	bg_cam.fov = 50
+	bg.add_child(bg_cam)
+	bg_cam.make_current()
+	_set_bg_kart(Game.sel["char"])
+	_apply_quality(bg_track)
+
+func _set_bg_kart(ci: int) -> void:
+	if bg_kart:
+		bg_kart.queue_free()
+	bg_kart = Kart.new()
+	bg_kart.setup(Game.CHARS[ci], ci, ci + 1)
+	bg.add_child(bg_kart)
+	bg_kart.place(bg_track, 14, 0.0)
+	bg_kart.update_visual(0.016, 0.0, bg_track)
+
+func _process(dt: float) -> void:
+	t += dt
+	if bg and bg.visible and bg_kart:
+		var p := Vector3(bg_kart.px, bg_kart.py, bg_kart.pz)
+		bg_kart.rotation.y = t * 0.5
+		var a := t * 0.12
+		bg_cam.position = p + Vector3(sin(a) * 7.5, 2.6, cos(a) * 7.5)
+		bg_cam.look_at(p + Vector3(0, 0.9, 0), Vector3.UP)
+		bg_kart.model.head.rotation.y = sin(t) * 0.3
+
+func _apply_quality(tr: Track) -> void:
+	var q: int = Game.setting("quality")
+	var vp := get_viewport()
+	vp.scaling_3d_scale = [0.7, 0.85, 1.0][q]
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
+	if tr and tr.sun:
+		tr.sun.shadow_enabled = q > 0
+		tr.env.glow_enabled = q > 0
+
+# ---------------------------------------------------------------- screens
+func _clear() -> void:
+	if screen:
+		screen.queue_free()
+	screen = Control.new()
+	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(screen)
+
+func _center_box(sep := 14) -> VBoxContainer:
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen.add_child(cc)
+	var v := VBoxContainer.new()
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", sep)
+	cc.add_child(v)
+	return v
+
+func _shade(a := 0.35) -> void:
+	var c := ColorRect.new()
+	c.color = Color(0.02, 0.06, 0.1, a)
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	screen.add_child(c)
+
+func show_title() -> void:
+	_clear()
+	_shade(0.15)
+	var top := VBoxContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.position.y = 10
+	top.add_theme_constant_override("separation", -18)
+	screen.add_child(top)
+	var title := UiKit.label("RICU KART", 118, Color.html("ffcf3a"), 24)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	top.add_child(title)
+	var sub := UiKit.label("Marele premiu al insulelor", 34, Color.WHITE, 10)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	top.add_child(sub)
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	cc.position.y = -200
+	cc.size.y = 190
+	screen.add_child(cc)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 12)
+	cc.add_child(grid)
+	var b1 := UiKit.button("Cursă rapidă", Color.html("ff8a1f"), 28, 280)
+	b1.pressed.connect(func(): pending_mode = "race"; show_chars())
+	grid.add_child(b1)
+	var b2 := UiKit.button("Cupă", Color.html("e5392b"), 28, 280)
+	b2.pressed.connect(func(): pending_mode = "cup"; show_chars())
+	grid.add_child(b2)
+	var b3 := UiKit.button("Contra cronometru", Color.html("2f7de0"), 26, 280)
+	b3.pressed.connect(func(): pending_mode = "trial"; show_chars())
+	grid.add_child(b3)
+	var b5 := UiKit.button("Aventură · în curând", Color.html("8e44c4"), 22, 280)
+	b5.disabled = true
+	grid.add_child(b5)
+	var b6 := UiKit.button("Bătălie · în curând", Color.html("8e44c4"), 22, 280)
+	b6.disabled = true
+	grid.add_child(b6)
+	var b4 := UiKit.button("Setări", Color.html("2f9e44"), 28, 280)
+	b4.pressed.connect(show_settings)
+	grid.add_child(b4)
+	b1.grab_focus()
+
+func show_chars() -> void:
+	_clear()
+	var top := VBoxContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.position = Vector2(0, 18)
+	screen.add_child(top)
+	var h := UiKit.label("Alege pilotul", 56, Color.html("ffcf3a"), 14)
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	top.add_child(h)
+	var bottom := VBoxContainer.new()
+	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.position.y = -230
+	bottom.size.y = 220
+	bottom.alignment = BoxContainer.ALIGNMENT_END
+	bottom.add_theme_constant_override("separation", 12)
+	screen.add_child(bottom)
+	var info := UiKit.label("", 30, Color.WHITE, 9)
+	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bottom.add_child(info)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	bottom.add_child(row)
+	var upd := func():
+		var c: Dictionary = Game.CHARS[Game.sel["char"]]
+		info.text = "%s · %s" % [c["name"], c["desc"]]
+	for i in Game.CHARS.size():
+		var c: Dictionary = Game.CHARS[i]
+		var b := UiKit.button(c["name"], Color.html(c["kart"]), 24, 120)
+		b.custom_minimum_size = Vector2(130, 58)
+		b.pressed.connect(func():
+			Game.sel["char"] = i
+			if bg:
+				_set_bg_kart(i)
+			upd.call())
+		row.add_child(b)
+	upd.call()
+	var nav := HBoxContainer.new()
+	nav.alignment = BoxContainer.ALIGNMENT_CENTER
+	nav.add_theme_constant_override("separation", 16)
+	bottom.add_child(nav)
+	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
+	back.pressed.connect(show_title)
+	nav.add_child(back)
+	var nxt := UiKit.button("Înainte", Color.html("ff8a1f"), 30, 240)
+	nxt.pressed.connect(func():
+		if pending_mode == "cup":
+			show_cups()
+		else:
+			show_tracks())
+	nav.add_child(nxt)
+	nxt.grab_focus()
+
+func _diff_row(parent: Control) -> void:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+	var btns := []
+	for i in 3:
+		var b := UiKit.button(Game.DIFF_NAMES[i], Color.html("ffcf3a") if Game.sel["diff"] == i else Color.html("3a4a5a"), 24, 140)
+		b.custom_minimum_size = Vector2(150, 54)
+		row.add_child(b)
+		btns.append(b)
+	for i in 3:
+		btns[i].pressed.connect(func():
+			Game.sel["diff"] = i
+			for j in 3:
+				var nb: Button = btns[j]
+				var col := Color.html("ffcf3a") if j == i else Color.html("3a4a5a")
+				for st in ["normal", "hover", "focus", "pressed"]:
+					var sb: StyleBoxFlat = nb.get_theme_stylebox(st).duplicate()
+					sb.bg_color = col.lightened(0.1 if st == "hover" else 0.0)
+					nb.add_theme_stylebox_override(st, sb))
+
+func show_tracks() -> void:
+	_clear()
+	_shade(0.45)
+	var v := _center_box(12)
+	var h := UiKit.label("Contra cronometru" if pending_mode == "trial" else "Alege pista", 52, Color.html("ffcf3a"), 14)
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(h)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 12)
+	v.add_child(grid)
+	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0"]
+	for i in TrackData.TRACKS.size():
+		var td: Dictionary = TrackData.TRACKS[i]
+		var best: float = Game.data["best"].get(str(i), 0.0)
+		var txt: String = td["name"]
+		if pending_mode == "trial":
+			txt += "\nrecord " + Game.fmt_time(best)
+		var b := UiKit.button(txt, Color.html(cols[i]), 24, 360)
+		b.custom_minimum_size = Vector2(380, 84 if pending_mode == "trial" else 66)
+		b.pressed.connect(func(): start_race(pending_mode, i))
+		grid.add_child(b)
+		if i == 0:
+			b.grab_focus()
+	if pending_mode != "trial":
+		_diff_row(v)
+	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
+	back.pressed.connect(show_chars)
+	v.add_child(back)
+
+func show_cups() -> void:
+	_clear()
+	_shade(0.45)
+	var v := _center_box(14)
+	var h := UiKit.label("Cupe", 56, Color.html("ffcf3a"), 14)
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(h)
+	for ci in Game.CUPS.size():
+		var cup: Dictionary = Game.CUPS[ci]
+		var names := []
+		for ti in cup["tracks"]:
+			names.append(TrackData.TRACKS[ti]["name"])
+		var best = Game.data["cups"].get(str(ci))
+		var b := UiKit.button("%s%s" % [cup["name"], ("  · cel mai bun loc %s" % best) if best else ""], Color.html("e5392b"), 30, 420)
+		b.pressed.connect(func():
+			Game.cup_state = {"cup": ci, "race": 0, "points": {}}
+			start_race("cup", cup["tracks"][0]))
+		v.add_child(b)
+		var l := UiKit.label(" · ".join(names), 22, Color.WHITE, 6, false)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(l)
+		b.grab_focus()
+	_diff_row(v)
+	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
+	back.pressed.connect(show_chars)
+	v.add_child(back)
+
+func show_settings() -> void:
+	_clear()
+	_shade(0.5)
+	var v := _center_box(12)
+	var h := UiKit.label("Setări", 56, Color.html("ffcf3a"), 14)
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(h)
+	var opts := [["music", "Muzică"], ["sfx", "Efecte sonore"], ["auto_gas", "Accelerare automată"]]
+	for o in opts:
+		var b := UiKit.button("", Color.html("2f7de0"), 26, 420)
+		var upd := func(): b.text = "%s: %s" % [o[1], "DA" if Game.setting(o[0]) else "NU"]
+		upd.call()
+		b.pressed.connect(func():
+			Game.set_setting(o[0], not Game.setting(o[0]))
+			upd.call()
+			Sfx.refresh_music())
+		v.add_child(b)
+	var qn := ["Grafică: Rapidă", "Grafică: Echilibrată", "Grafică: Maximă"]
+	var qb := UiKit.button(qn[Game.setting("quality")], Color.html("8e44c4"), 26, 420)
+	qb.pressed.connect(func():
+		Game.set_setting("quality", (int(Game.setting("quality")) + 1) % 3)
+		qb.text = qn[Game.setting("quality")]
+		_apply_quality(bg_track if bg else null))
+	v.add_child(qb)
+	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
+	back.pressed.connect(show_title)
+	v.add_child(back)
+	back.grab_focus()
+
+# ---------------------------------------------------------------- race lifecycle
+func start_race(mode: String, ti: int) -> void:
+	_clear()
+	if race:
+		race.cleanup()
+		race.queue_free()
+	if bg:
+		bg.queue_free()
+		bg = null
+		bg_kart = null
+		bg_track = null
+	race = Race.new()
+	race.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(race)
+	var grid := []
+	if mode == "cup" and Game.cup_state.get("race", 0) > 0:
+		# worst-placed start at the front, like a real grand prix
+		var pts: Dictionary = Game.cup_state["points"]
+		grid = range(6)
+		grid.sort_custom(func(a, b): return pts.get(str(a), 0) < pts.get(str(b), 0))
+	race.setup(mode, ti, Game.sel["char"], Game.sel["diff"], Game.sel["laps"], grid)
+	_apply_quality(race.track)
+	race.finished.connect(_on_finished)
+	race.pause_requested.connect(_pause)
+
+func _end_race() -> void:
+	if race:
+		race.cleanup()
+		race.queue_free()
+		race = null
+	get_tree().paused = false
+	if not bg:
+		_build_bg()
+	Sfx.play_music("menu")
+
+func _pause() -> void:
+	get_tree().paused = true
+	Sfx.set_engine(false)
+	Sfx.set_skid(false)
+	_clear()
+	_shade(0.55)
+	var v := _center_box(14)
+	var h := UiKit.label("Pauză", 64, Color.html("ffcf3a"), 14)
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(h)
+	var c := UiKit.button("Continuă", Color.html("ff8a1f"), 30, 300)
+	c.pressed.connect(func():
+		_clear()
+		get_tree().paused = false)
+	v.add_child(c)
+	var r := UiKit.button("Reia cursa", Color.html("2f9e44"), 26, 300)
+	r.pressed.connect(func():
+		get_tree().paused = false
+		start_race(race.mode, race.track_index))
+	v.add_child(r)
+	var q := UiKit.button("Meniu principal", Color.html("4a5a6a"), 26, 300)
+	q.pressed.connect(func():
+		_end_race()
+		show_title())
+	v.add_child(q)
+	c.grab_focus()
+
+func _on_finished(res: Dictionary) -> void:
+	_clear()
+	_shade(0.5)
+	var v := _center_box(10)
+	var place: int = res["place"]
+	var title := ""
+	if res["mode"] == "trial":
+		title = "Record nou!" if res.get("new_best", false) else "Timp: " + Game.fmt_time(res["time"])
+	else:
+		title = "Victorie!" if place == 1 else "Locul %d" % place
+	var h := UiKit.label(title, 64, Color.html("ffcf3a"), 14)
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(h)
+	var panel := UiKit.panel()
+	v.add_child(panel)
+	var g := GridContainer.new()
+	g.columns = 4 if res["mode"] == "cup" else 3
+	g.add_theme_constant_override("h_separation", 28)
+	g.add_theme_constant_override("v_separation", 4)
+	panel.add_child(g)
+	if res["mode"] == "trial":
+		var lines := [["Timp total", Game.fmt_time(res["time"]), ""], ["Cel mai bun tur", Game.fmt_time(res["best_lap"]), ""], ["Record pistă", Game.fmt_time(Game.data["best"].get(str(res["track"]), 0.0)), ""]]
+		for i in res["laps"].size():
+			lines.append(["Tur %d" % (i + 1), Game.fmt_time(res["laps"][i]), ""])
+		for ln in lines:
+			for cell in ln:
+				g.add_child(UiKit.label(cell, 26, Color.WHITE, 6, false))
+	else:
+		if res["mode"] == "cup":
+			var pts: Dictionary = Game.cup_state["points"]
+			for i in res["rows"].size():
+				var ci: int = res["rows"][i]["ci"]
+				pts[str(ci)] = pts.get(str(ci), 0) + Game.POINTS[i]
+		for i in res["rows"].size():
+			var r: Dictionary = res["rows"][i]
+			var col := Color.html("ffcf3a") if r["player"] else Color.WHITE
+			g.add_child(UiKit.label("%d." % (i + 1), 28, col, 6))
+			g.add_child(UiKit.label(r["name"], 28, col, 6, false))
+			g.add_child(UiKit.label(("" if r["fin"] else "~") + Game.fmt_time(r["time"]), 26, col, 6, false))
+			if res["mode"] == "cup":
+				g.add_child(UiKit.label("+%d  (%d)" % [Game.POINTS[i], Game.cup_state["points"][str(r["ci"])]], 26, col, 6, false))
+	if res["mode"] != "trial" and place == 1:
+		Game.data["wins"] = int(Game.data["wins"]) + 1
+		Game.save_data()
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 14)
+	v.add_child(row)
+	if res["mode"] == "cup":
+		var cs: Dictionary = Game.cup_state
+		cs["race"] = int(cs["race"]) + 1
+		var cup: Dictionary = Game.CUPS[cs["cup"]]
+		if cs["race"] < cup["tracks"].size():
+			var nb := UiKit.button("Următoarea cursă", Color.html("ff8a1f"), 28, 320)
+			nb.pressed.connect(func(): start_race("cup", cup["tracks"][cs["race"]]))
+			row.add_child(nb)
+			nb.grab_focus()
+		else:
+			var fb := UiKit.button("Clasament final", Color.html("ff8a1f"), 28, 320)
+			fb.pressed.connect(_cup_final)
+			row.add_child(fb)
+			fb.grab_focus()
+	else:
+		var again := UiKit.button("Încă o dată", Color.html("ff8a1f"), 28, 260)
+		again.pressed.connect(func(): start_race(res["mode"], res["track"]))
+		row.add_child(again)
+		again.grab_focus()
+		var menu := UiKit.button("Meniu", Color.html("4a5a6a"), 26, 200)
+		menu.pressed.connect(func():
+			_end_race()
+			show_title())
+		row.add_child(menu)
+
+func _cup_final() -> void:
+	var pts: Dictionary = Game.cup_state["points"]
+	var order := range(6)
+	order.sort_custom(func(a, b): return pts.get(str(a), 0) > pts.get(str(b), 0))
+	var my_place := order.find(Game.sel["char"]) + 1
+	var key := str(Game.cup_state["cup"])
+	var prev = Game.data["cups"].get(key)
+	if prev == null or my_place < int(prev):
+		Game.data["cups"][key] = my_place
+		Game.save_data()
+	_end_race()
+	_clear()
+	_shade(0.4)
+	var v := _center_box(10)
+	var h := UiKit.label("Ai câștigat cupa!" if my_place == 1 else "Locul %d în cupă" % my_place, 60, Color.html("ffcf3a"), 14)
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(h)
+	var panel := UiKit.panel()
+	v.add_child(panel)
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 30)
+	panel.add_child(g)
+	for i in order.size():
+		var ci: int = order[i]
+		var col := Color.html("ffcf3a") if ci == Game.sel["char"] else Color.WHITE
+		g.add_child(UiKit.label("%d." % (i + 1), 30, col, 6))
+		g.add_child(UiKit.label(Game.CHARS[ci]["name"], 30, col, 6, false))
+		g.add_child(UiKit.label("%d puncte" % pts.get(str(ci), 0), 28, col, 6, false))
+	var b := UiKit.button("Meniu", Color.html("ff8a1f"), 28, 240)
+	b.pressed.connect(show_title)
+	v.add_child(b)
+	b.grab_focus()
+	if my_place <= 3:
+		Sfx.play("win")

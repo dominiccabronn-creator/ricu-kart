@@ -1,0 +1,94 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: 4.4.1
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.4.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Godot templates and Android settings
+        run: |
+          set -x
+          mkdir -p ~/.local/share/godot/export_templates/ ~/.config/godot
+          if [ -d /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ] && [ "$HOME" != "/root" ]; then
+            cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/
+          fi
+          ls ~/.local/share/godot/export_templates/
+          SDK="${ANDROID_HOME:-/usr/lib/android-sdk}"
+          JAVA="$(dirname $(dirname $(readlink -f $(which java))))"
+          KS=/root/debug.keystore
+          if [ ! -f "$KS" ]; then
+            keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore "$KS" -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999
+          fi
+          for V in 4 4.4; do
+            cat > ~/.config/godot/editor_settings-$V.tres <<EOT
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$SDK"
+          export/android/java_sdk_path = "$JAVA"
+          export/android/debug_keystore = "$KS"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOT
+            sed -i 's/^          //' ~/.config/godot/editor_settings-$V.tres
+          done
+          cat ~/.config/godot/editor_settings-4.4.tres
+          ls "$SDK" || true
+
+      - name: Import assets
+        run: godot --headless --import 2>&1 | tee import.log || true
+
+      - name: Export APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /root/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p build
+          godot --headless --verbose --export-debug "Android" build/ricu-kart.apk 2>&1 | tee export.log
+          ls -la build
+          test -s build/ricu-kart.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ricu-kart-apk
+          path: build/ricu-kart.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Ricu Kart (build ${{ github.run_number }})
+          body: "APK pentru Android (arm64). Descarcă fișierul ricu-kart.apk de mai jos și instalează-l pe telefon."
+          files: build/ricu-kart.apk
+          make_latest: true
+
+      - name: Save logs on failure
+        if: failure()
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          mkdir -p /tmp/logs && cp -f *.log /tmp/logs/ 2>/dev/null || true
+          git fetch origin ci-logs || true
+          git checkout -B ci-logs
+          git rm -r -q --cached . || true
+          rm -rf ./* .github .gitignore || true
+          cp -f /tmp/logs/*.log . 2>/dev/null || echo "no logs" > none.log
+          git add *.log
+          git commit -m "CI logs for run ${{ github.run_number }}" || true
+          git push -f origin ci-logs
