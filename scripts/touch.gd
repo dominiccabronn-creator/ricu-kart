@@ -33,6 +33,17 @@ func _ready() -> void:
 	_layout()
 	calibrate()
 
+func release_controls() -> void:
+	held.clear()
+	stick_id = -1
+	drift = false
+	brake = false
+	gas = false
+	turbo = false
+	item_pressed = false
+	steer = 0.0
+	_layout()
+
 func _accel() -> Vector3:
 	var g := Input.get_gravity()
 	if g.length() < 0.1:
@@ -52,6 +63,7 @@ func _process(dt: float) -> void:
 	var g := _accel()
 	if g.length() < 0.1:
 		tilt_ok = false
+		steer = 0.0
 		return
 	if not tilt_ok:
 		tilt_ok = true

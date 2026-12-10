@@ -132,8 +132,8 @@ func build() -> void:
 	var fv := VBoxContainer.new()
 	fv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr.add_child(fv)
-	pause_b = UiKit.button("II", Color.html("26404f"), 26, 64)
-	pause_b.custom_minimum_size = Vector2(64, 56)
+	pause_b = UiKit.button("Meniu", Color.html("26404f"), 26, 116)
+	pause_b.custom_minimum_size = Vector2(116, 56)
 	pause_b.pressed.connect(func(): race.pause_requested.emit())
 	fv.add_child(pause_b)
 	fruit_l = UiKit.label("0", 40, Color.WHITE, 10)

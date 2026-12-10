@@ -191,6 +191,7 @@ func _clear() -> void:
 	if screen:
 		screen.queue_free()
 	screen = Control.new()
+	screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui.add_child(screen)
 
@@ -531,6 +532,9 @@ func _end_race() -> void:
 	Sfx.play_music("menu")
 
 func _pause() -> void:
+	if not race or get_tree().paused:
+		return
+	race.touch.release_controls()
 	get_tree().paused = true
 	Sfx.set_engine(false)
 	Sfx.set_skid(false)
@@ -545,7 +549,13 @@ func _pause() -> void:
 		_clear()
 		get_tree().paused = false)
 	v.add_child(c)
-	var r := UiKit.button("Reia cursa", Color.html("2f9e44"), 26, 300)
+	if race.touch.tilt and race.touch.enabled:
+		var calibrate_button := UiKit.button("Centrează direcția", Color.html("367088"), 26, 300)
+		calibrate_button.pressed.connect(func():
+			race.touch.calibrate()
+			calibrate_button.text = "Direcție centrată" if race.touch.tilt_ok else "Senzor indisponibil")
+		v.add_child(calibrate_button)
+	var r := UiKit.button("Repornește cursa", Color.html("2f9e44"), 26, 300)
 	r.pressed.connect(func():
 		get_tree().paused = false
 		start_race(race.mode, race.track_index))
