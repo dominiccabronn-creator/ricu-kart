@@ -38,6 +38,11 @@ func _ready() -> void:
 		show_tracks()
 	elif test.get("screen", "") == "cups":
 		show_cups()
+	elif test.get("screen", "") == "chars":
+		Game.sel["char"] = 7
+		show_chars()
+		if bg:
+			_set_bg_kart(7)
 	if test.has("race"):
 		start_race(test.get("mode", "race"), int(test["race"]))
 		race.autopilot = test.has("auto")
@@ -55,8 +60,20 @@ func _ready() -> void:
 func _run_test() -> void:
 	var secs := float(test["secs"])
 	var shots := int(test.get("shots", "1"))
+	if test.has("podium") and race:
+		await get_tree().create_timer(3.0).timeout
+		race._rank()
+		race._start_podium()
 	for i in shots:
 		await get_tree().create_timer(secs / shots).timeout
+		if test.has("gauge") and race:
+			for f in 8:
+				race.player.dr = 1
+				race.player.rel_grace = 0.0
+				race.player.meter = 0.93
+				race.player.slide_n = 1
+				race.player.reserve = 3.0
+				await get_tree().process_frame
 		if race:
 			var ks := []
 			for k in race.karts:
@@ -249,25 +266,43 @@ func show_chars() -> void:
 	top.add_child(h)
 	var bottom := VBoxContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.position.y = -230
-	bottom.size.y = 220
+	bottom.position.y = -320
+	bottom.size.y = 310
 	bottom.alignment = BoxContainer.ALIGNMENT_END
 	bottom.add_theme_constant_override("separation", 12)
 	screen.add_child(bottom)
 	var info := UiKit.label("", 30, Color.WHITE, 9)
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bottom.add_child(info)
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 10)
+	var stats := Control.new()
+	stats.custom_minimum_size = Vector2(600, 74)
+	stats.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	stats.draw.connect(func():
+		var c: Dictionary = Game.CHARS[Game.sel["char"]]
+		var rows := [["Viteză", (float(c["top"]) - 0.94) / 0.12], ["Accelerație", (float(c["acc"]) - 0.84) / 0.36], ["Viraj", (float(c["turn"]) - 0.9) / 0.3]]
+		for k in 3:
+			var y := 6.0 + k * 23.0
+			stats.draw_string_outline(UiKit.title_font, Vector2(20, y + 17), rows[k][0], HORIZONTAL_ALIGNMENT_RIGHT, 170, 22, 6, Color(0, 0, 0, 0.6))
+			stats.draw_string(UiKit.title_font, Vector2(20, y + 17), rows[k][0], HORIZONTAL_ALIGNMENT_RIGHT, 170, 22, Color.WHITE)
+			stats.draw_rect(Rect2(Vector2(204, y + 2), Vector2(340, 16)), Color(0, 0, 0, 0.45))
+			var v: float = clamp(float(rows[k][1]), 0.08, 1.0)
+			for seg in 10:
+				if seg < int(round(v * 10.0)):
+					stats.draw_rect(Rect2(Vector2(206 + seg * 34, y + 4), Vector2(30, 12)), Color.html("ffcf3a").lerp(Color.html("ff6a1a"), seg / 10.0)))
+	bottom.add_child(stats)
+	var row := GridContainer.new()
+	row.columns = 9
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	row.add_theme_constant_override("h_separation", 8)
 	bottom.add_child(row)
 	var upd := func():
 		var c: Dictionary = Game.CHARS[Game.sel["char"]]
-		info.text = "%s · %s" % [c["name"], c["desc"]]
+		info.text = "%s · %s · %s" % [c["name"], c["cls"], c["desc"]]
+		stats.queue_redraw()
 	for i in Game.CHARS.size():
 		var c: Dictionary = Game.CHARS[i]
-		var b := UiKit.button(c["name"], Color.html(c["kart"]), 24, 120)
-		b.custom_minimum_size = Vector2(130, 58)
+		var b := UiKit.button(c["name"], Color.html(c["kart"]), 20, 118)
+		b.custom_minimum_size = Vector2(126, 54)
 		b.pressed.connect(func():
 			Game.sel["char"] = i
 			if bg:
@@ -329,7 +364,7 @@ func show_tracks() -> void:
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 10)
 	scroll.add_child(grid)
-	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a"]
+	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a", "6a3aa0", "2a9a5a", "e5392b"]
 	for i in TrackData.TRACKS.size():
 		var td: Dictionary = TrackData.TRACKS[i]
 		var best: float = Game.data["best"].get(str(i), 0.0)
@@ -360,7 +395,7 @@ func show_cups() -> void:
 	grid.add_theme_constant_override("h_separation", 24)
 	grid.add_theme_constant_override("v_separation", 12)
 	v.add_child(grid)
-	var ccols := ["e5392b", "c8643c", "8e44c4", "2f9e44"]
+	var ccols := ["e5392b", "c8643c", "8e44c4", "2f9e44", "4a3a9a"]
 	for ci in Game.CUPS.size():
 		var cup: Dictionary = Game.CUPS[ci]
 		var names := []
@@ -394,7 +429,7 @@ func show_settings() -> void:
 	var h := UiKit.label("Setări", 56, Color.html("ffcf3a"), 14)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
-	var opts := [["music", "Muzică"], ["sfx", "Efecte sonore"], ["auto_gas", "Accelerare automată"]]
+	var opts := [["music", "Muzică"], ["sfx", "Efecte sonore"], ["auto_gas", "Accelerare automată"], ["vibrate", "Vibrații"]]
 	for o in opts:
 		var b := UiKit.button("", Color.html("2f7de0"), 26, 420)
 		var upd := func(): b.text = "%s: %s" % [o[1], "DA" if Game.setting(o[0]) else "NU"]
@@ -465,11 +500,21 @@ func start_race(mode: String, ti: int) -> void:
 	race.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(race)
 	var grid := []
-	if mode == "cup" and Game.cup_state.get("race", 0) > 0:
-		# worst-placed start at the front, like a real grand prix
-		var pts: Dictionary = Game.cup_state["points"]
-		grid = range(6)
-		grid.sort_custom(func(a, b): return pts.get(str(a), 0) < pts.get(str(b), 0))
+	if mode == "cup":
+		if not Game.cup_state.has("roster"):
+			var others := []
+			for i in Game.CHARS.size():
+				if i != Game.sel["char"]:
+					others.append(i)
+			others.shuffle()
+			var ro: Array = others.slice(0, 7)
+			ro.insert(5, Game.sel["char"])
+			Game.cup_state["roster"] = ro
+		grid = Game.cup_state["roster"].duplicate()
+		if Game.cup_state.get("race", 0) > 0:
+			# worst-placed start at the front, like a real grand prix
+			var pts: Dictionary = Game.cup_state["points"]
+			grid.sort_custom(func(a, b): return pts.get(str(a), 0) < pts.get(str(b), 0))
 	race.setup(mode, ti, Game.sel["char"], Game.sel["diff"], Game.sel["laps"], grid)
 	_apply_quality(race.track)
 	race.finished.connect(_on_finished)

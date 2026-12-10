@@ -3,11 +3,6 @@ extends Node3D
 ## Arcade kart physics: speed along heading, hop-drift with charge boosts, jumps over crests,
 ## lap tracking along the track samples. Visuals live in KartModel.
 
-const DRIFT_FIRST := 0.8
-const DRIFT_SECOND := 1.7
-const PERFECT_START := 2.35
-const PERFECT_END := 2.9
-
 const G := 34.0
 const BASE_TOP := 30.0
 
@@ -58,6 +53,27 @@ var pad_t := 0.0
 var squash := 0.0
 var steer_vis := 0.0
 var last_ctl := {}
+# CTR-style power slide: a gauge fills while sliding; tap turbo in the window for up to 3 boosts
+const FILL_T := 0.95
+const WIN_LO := 0.66
+const WIN_PERF := 0.88
+const OVER_T := 0.24
+const FIRE_MULT := [1.0, 1.2, 1.28, 1.38]
+var meter := 0.0
+var over_t := 0.0
+var slide_n := 0
+var slide_perf := 0
+var backfire := 0.0
+var fire_lvl := 0
+var reserve := 0.0
+var rel_grace := 0.0
+var turbo_prev := false
+var slow := 0.0
+var cheer := 0.0
+var hurt := 0.0
+var lean := 0.0
+var no_hang := 0.0
+var ai_tap := 0.8
 
 func setup(c: Dictionary, char_index: int, number: int, ghost := false) -> void:
 	ch = c
@@ -83,11 +99,15 @@ func place(tr: Track, i: int, lateral: float) -> void:
 
 func top_speed() -> float:
 	var t := BASE_TOP * float(ch["top"]) * skill
-	if fruit >= 10:
-		t *= 1.06
+	if slow > 0.0:
+		t *= 0.62
 	if not is_player:
 		t *= rb
 	return t
+
+func _event(ev: String) -> void:
+	if race and race.has_method("kart_event"):
+		race.kart_event(self, ev)
 
 func step(dt: float, c: Dictionary, tr: Track) -> void:
 	last_ctl = c
@@ -104,8 +124,20 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 		var mx := top_speed()
 		if boost > 0.0:
 			boost -= dt
-			mx *= 1.3
+			if boost <= 0.0 and reserve > 0.0 and not c.get("brake", false):
+				# reserves keep the red fire going after the boost itself runs out
+				boost = 0.05
+				fire_lvl = 1
+		elif reserve > 0.0 and c.get("gas", true) and not c.get("brake", false) and s > mx * 0.85:
+			boost = 0.05
+			fire_lvl = max(fire_lvl, 1)
+		if boost > 0.0:
+			if boost <= 0.06 and reserve > 0.0:
+				reserve = max(0.0, reserve - dt)
+			mx *= FIRE_MULT[clamp(fire_lvl, 1, 3)]
 			s = max(s, mx * 0.97)
+		else:
+			fire_lvl = 0
 		var acc := float(ch["acc"])
 		if c.get("brake", false):
 			s -= (36.0 if s > 0.0 else 9.0) * dt
@@ -120,28 +152,51 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 		var sf: float = min(1.0, abs(s) / 8.0) * (-1.0 if s < 0.0 else 1.0)
 		var turn := float(ch["turn"])
 		var airk := 1.0 if grounded else 0.45
+		var drift_on: bool = c.get("drift", false)
+		var tap: bool = c.get("turbo", false) and not turbo_prev
+		turbo_prev = c.get("turbo", false)
 		if dr != 0:
-			if not c.get("drift", false) or s < 9.0 or wall_t > 0.3:
-				_release_drift(not c.get("drift", false) and wall_t <= 0.3 and s >= 9.0)
+			# releasing and re-pressing DRIFT quickly also counts as a turbo tap (one-button play)
+			if not drift_on:
+				rel_grace += dt
+			elif rel_grace > 0.0:
+				rel_grace = 0.0
+				tap = true
+			if rel_grace > 0.2 or s < 9.0 or wall_t > 0.3:
+				_release_drift()
 			else:
-				if grounded:
-					var previous_charge := charge
-					charge += dt
-					if is_player and charge >= PERFECT_START and previous_charge < PERFECT_START:
-						Sfx.play("spark", -2.0, 1.45)
+				if grounded and slide_n < 3:
+					if backfire > 0.0:
+						backfire -= dt
+					else:
+						meter = min(1.0, meter + dt / FILL_T)
+						if meter >= 1.0:
+							over_t += dt
+							if over_t > OVER_T:
+								meter = 0.0
+								over_t = 0.0
+								backfire = 0.35
+								slide_perf = 0
+								_event("backfire")
+				if tap and slide_n < 3:
+					_slide_tap()
 				h -= dr * (1.25 + 0.8 * steer * dr) * turn * dt * airk
-				if is_player and ((charge > DRIFT_FIRST and charge - dt <= DRIFT_FIRST) or (charge > DRIFT_SECOND and charge - dt <= DRIFT_SECOND)):
-					Sfx.play("spark", -4.0)
 		else:
-			if not c.get("drift", false):
+			if not drift_on:
 				dlock = false
-			if c.get("drift", false) and not dlock and grounded:
+			if drift_on and not dlock and grounded:
 				dlock = true
 				vy = 4.6
 				grounded = false
+				no_hang = 0.6
 				if abs(steer) > 0.25 and s > 12.0:
 					dr = 1 if steer > 0.0 else -1
-					charge = 0.0
+					meter = 0.0
+					over_t = 0.0
+					slide_n = 0
+					slide_perf = 0
+					backfire = 0.0
+					rel_grace = 0.0
 			h -= steer * 1.85 * turn * sf * dt * airk
 	if c.get("item", false) and item != "" and roll <= 0.0 and spin <= 0.0:
 		race.use_item(self)
@@ -170,23 +225,64 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 		wall_t -= dt
 	if squash > 0.0:
 		squash = max(0.0, squash - dt * 5.0)
+	if slow > 0.0:
+		slow -= dt
+	if cheer > 0.0:
+		cheer -= dt
+	if hurt > 0.0:
+		hurt -= dt
+	if no_hang > 0.0:
+		no_hang -= dt
 
-func _release_drift(deliberate: bool) -> void:
-	if deliberate and charge >= PERFECT_START and charge <= PERFECT_END:
-		give_boost(1.65)
-		if is_player:
-			race.hud.toast("DERAPAJ PERFECT!")
-	elif charge > DRIFT_SECOND:
-		give_boost(1.15)
-	elif charge > DRIFT_FIRST:
-		give_boost(0.65)
+func _slide_tap() -> void:
+	if backfire > 0.0 or meter < WIN_LO:
+		# too early: this boost of the slide is lost
+		meter = 0.0
+		over_t = 0.0
+		slide_n += 1
+		slide_perf = 0
+		_event("early")
+		return
+	var perfect := meter >= WIN_PERF
+	if perfect:
+		slide_perf += 1
+	else:
+		slide_perf = 0
+	var lvl := 1 if slide_n < 2 else 2
+	if slide_perf >= 3:
+		lvl = 3
+	var dur: float = [0.55, 0.7, 0.9][slide_n] + (0.15 if perfect else 0.0)
+	give_boost(dur, lvl)
+	reserve = min(6.0, reserve + (0.45 if perfect else 0.3))
+	slide_n += 1
+	meter = 0.0
+	over_t = 0.0
+	_event("perfect" if perfect else "boost")
+
+func _release_drift() -> void:
 	dr = 0
 	charge = 0.0
+	meter = 0.0
+	over_t = 0.0
+	rel_grace = 0.0
 
-func give_boost(t: float) -> void:
+func give_boost(t: float, lvl := 1) -> void:
+	if boost <= 0.0:
+		fire_lvl = 0
 	boost = max(boost, t)
+	fire_lvl = max(fire_lvl, lvl)
 	if is_player:
-		Sfx.play("boost", -3.0)
+		Sfx.play("boost", -3.0, 1.0 + 0.08 * lvl)
+
+func add_reserve(t: float) -> void:
+	reserve = min(6.0, reserve + t)
+
+func lose_boost() -> void:
+	boost = 0.0
+	reserve = 0.0
+	fire_lvl = 0
+	dr = 0
+	meter = 0.0
 
 func _track(dt: float, tr: Track) -> void:
 	var old := idx
@@ -249,6 +345,11 @@ func _vertical(dt: float, tr: Track) -> void:
 				squash = 1.0
 				if is_player:
 					Sfx.play("land", -4.0)
+			if air_t > 0.5 and no_hang <= 0.0 and spin <= 0.0:
+				# hang-time turbo: the longer the jump, the stronger the landing boost
+				give_boost(0.35 + (air_t - 0.5) * 0.9, 2 if air_t > 1.0 else 1)
+				add_reserve(air_t * 0.3)
+				_event("hang")
 			py = gy
 			grounded = true
 			vy = sl * s
@@ -272,19 +373,55 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 	for w in model.front_wheels:
 		w.rotation.y = steer_vis * 0.45
 	if model.tail_light:
-		var lamp_energy := 3.8 if last_ctl.get("brake", false) else 0.45
-		model.tail_light.emission_energy_multiplier = lamp_energy
+		model.tail_light.emission_energy_multiplier = 3.8 if last_ctl.get("brake", false) else 0.45
 	var fl := boost > 0.0
-	for f in model.flames:
-		f.visible = fl
-		if fl:
-			f.scale = Vector3(1.0, 0.8 + randf() * 0.7, 1.0)
+	model.set_fire(fire_lvl, fl)
 	model.shield.visible = shield > 0.0 or invuln > 0.0
-	if model.head:
-		model.head.rotation.z = lerp(model.head.rotation.z, steer_vis * 0.25, min(1.0, dt * 6.0))
-		model.head.rotation.y = sin(t * 1.7 + ci) * 0.08
+	_animate_driver(dt, t)
 	if not is_ghost and model.smoke:
-		var lv := 2 if charge > DRIFT_SECOND else (1 if charge > DRIFT_FIRST else 0)
+		# slide sparks: white while charging, yellow in the turbo window, red at "perfect"
+		var lv := 0
+		if meter >= WIN_PERF:
+			lv = 2
+		elif meter >= WIN_LO:
+			lv = 1
 		model.set_spark_level(lv, dr != 0 and grounded)
-		model.smoke.emitting = (dr != 0 and grounded) or (spin > 0.0) or (wall_t > 0.2)
+		model.smoke.emitting = (dr != 0 and grounded) or (spin > 0.0) or (wall_t > 0.2) or backfire > 0.0
 		model.fire.emitting = fl
+
+func _animate_driver(dt: float, t: float) -> void:
+	var k := minf(1.0, dt * 8.0)
+	if model.driver:
+		var lean_t := -steer_vis * 0.12 - dr * 0.1
+		if cheer > 0.0:
+			lean_t = sin(t * 9.0) * 0.12
+		model.driver.rotation.z = lerp(model.driver.rotation.z, lean_t, k)
+		model.driver.rotation.x = lerp(model.driver.rotation.x, -0.12 if boost > 0.0 else 0.0, k)
+	if model.head:
+		if hurt > 0.0 and spin > 0.0:
+			model.head.rotation.y += dt * 14.0
+		else:
+			var look := steer_vis * 0.35 + dr * 0.25
+			if cheer > 0.0:
+				look = sin(t * 7.0) * 0.4
+			model.head.rotation.y = lerp_angle(model.head.rotation.y, look, k)
+		model.head.rotation.z = lerp(model.head.rotation.z, steer_vis * 0.2, k)
+	if model.stars:
+		model.stars.visible = hurt > 0.0
+		if hurt > 0.0:
+			model.stars.rotation.y += dt * 6.0
+	var celebrate := cheer > 0.0 or (fin and rank <= 3 and is_player)
+	for i in model.arms.size():
+		var arm: Node3D = model.arms[i]
+		var sd := -1.0 if i == 0 else 1.0
+		var rx := 0.0
+		var rz := 0.0
+		if celebrate:
+			rx = -2.3 + sin(t * 10.0 + i * 1.7) * 0.35
+			rz = sd * 0.35
+		elif hurt > 0.0:
+			rx = -1.2 + sin(t * 18.0 + i) * 0.5
+		else:
+			rx = steer_vis * sd * 0.18
+		arm.rotation.x = lerp(arm.rotation.x, rx, k)
+		arm.rotation.z = lerp(arm.rotation.z, rz, k)

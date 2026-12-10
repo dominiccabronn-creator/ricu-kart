@@ -107,6 +107,28 @@ static func draw_item(ci: CanvasItem, item: String, c: Vector2, r: float) -> voi
 			ci.draw_circle(c, r * 0.85, Color(0.5, 0.9, 1.0, 0.45))
 			ci.draw_arc(c, r * 0.85, 0, TAU, 40, Color.html("bff4ff"), 4.0)
 			ci.draw_arc(c, r * 0.55, PI * 1.05, PI * 1.5, 12, Color.WHITE, 4.0)
+		"ceas":
+			ci.draw_circle(c, r * 0.85, Color.html("ffcf3a"))
+			ci.draw_circle(c, r * 0.68, Color.html("fff6dc"))
+			ci.draw_arc(c, r * 0.85, 0, TAU, 40, Color.html("7a4a10"), 4.0)
+			for k in 12:
+				var ang := k / 12.0 * TAU
+				ci.draw_line(c + Vector2(cos(ang), sin(ang)) * r * 0.55, c + Vector2(cos(ang), sin(ang)) * r * 0.65, Color.html("3a2a10"), 2.0)
+			ci.draw_line(c, c + Vector2(0, -r * 0.5), Color.html("2a1a08"), 4.0)
+			ci.draw_line(c, c + Vector2(r * 0.35, r * 0.1), Color.html("2a1a08"), 4.0)
+			ci.draw_circle(c + Vector2(0, -r * 0.95), r * 0.14, Color.html("ffcf3a"))
+		"sfera":
+			ci.draw_circle(c, r * 0.95, Color(0.4, 0.8, 1.0, 0.3))
+			ci.draw_circle(c, r * 0.62, Color.html("4ab8ff"))
+			ci.draw_circle(c + Vector2(-r * 0.2, -r * 0.2), r * 0.22, Color(1, 1, 1, 0.8))
+			ci.draw_arc(c, r * 0.8, 0.3, 2.6, 16, Color.WHITE, 3.0)
+			ci.draw_arc(c, r * 0.8, 3.4, 5.7, 16, Color.WHITE, 3.0)
+		"potiune":
+			ci.draw_circle(c + Vector2(0, r * 0.25), r * 0.6, Color.html("5ae04a"))
+			ci.draw_arc(c + Vector2(0, r * 0.25), r * 0.6, 0, TAU, 32, Color.WHITE, 3.0)
+			ci.draw_rect(Rect2(c + Vector2(-r * 0.18, -r * 0.75), Vector2(r * 0.36, r * 0.5)), Color.html("e8f4ee"))
+			ci.draw_rect(Rect2(c + Vector2(-r * 0.22, -r * 0.92), Vector2(r * 0.44, r * 0.2)), Color.html("9a6a3a"))
+			ci.draw_circle(c + Vector2(-r * 0.2, r * 0.1), r * 0.12, Color(1, 1, 1, 0.7))
 		"spirit":
 			var pts := PackedVector2Array()
 			for k in 24:

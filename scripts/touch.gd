@@ -8,6 +8,7 @@ var drift := false
 var brake := false
 var gas := false
 var item_pressed := false
+var turbo := false
 var stick_id := -1
 var stick_origin := Vector2.ZERO
 var stick_pos := Vector2.ZERO
@@ -77,8 +78,10 @@ func _layout() -> void:
 	if not Game.setting("auto_gas"):
 		buttons["gas"] = {"c": Vector2(s.x - m - 56 * u, s.y - m - 170 * u), "r": 46 * u, "label": "GAZ", "col": Color.html("2f7de0")}
 	if tilt:
-		# with tilt steering the left thumb is free: put a big drift button there too
-		buttons["drift2"] = {"c": Vector2(m + 66 * u, s.y - m - 66 * u), "r": 60 * u, "label": "DRIFT", "col": Color.html("38a84a")}
+		# with tilt steering the left thumb is free: hold DRIFT with the right thumb, tap TURBO with the left
+		buttons["turbo"] = {"c": Vector2(m + 66 * u, s.y - m - 66 * u), "r": 60 * u, "label": "TURBO", "col": Color.html("e5392b")}
+	else:
+		buttons["turbo"] = {"c": Vector2(s.x - m - 56 * u, s.y - m - (170 if Game.setting("auto_gas") else 280) * u), "r": 40 * u, "label": "TURBO", "col": Color.html("e5392b")}
 	stick_origin = Vector2(m + 80 * u, s.y - m - 80 * u)
 	stick_pos = stick_origin
 	queue_redraw()
@@ -140,6 +143,7 @@ func _press(b: String, on: bool) -> void:
 	match b:
 		"drift", "drift2":
 			drift = on or _is_down("drift") or _is_down("drift2")
+		"turbo": turbo = on
 		"brake": brake = on
 		"gas": gas = on
 		"item":

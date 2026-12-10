@@ -15,6 +15,10 @@ var fire: CPUParticles3D
 var spark_mat: StandardMaterial3D
 var paint: StandardMaterial3D
 var ghost := false
+var driver: Node3D
+var arms: Array[Node3D] = []
+var stars: Node3D
+var fire_mat: StandardMaterial3D
 
 const SHIELD_SHADER := """
 shader_type spatial;
@@ -307,6 +311,7 @@ func _driver(ch: Dictionary) -> void:
 	var d := Node3D.new()
 	d.position = Vector3(0, 0.62, -0.32)
 	body.add_child(d)
+	driver = d
 	var suit := m(Color.html(ch["kart"]).lightened(0.05), 0.55, 0.0, false, 0.25)
 	var suit2 := m(Color(0.96, 0.96, 0.96), 0.5, 0.0, false, 0.2)
 	var hm := m(Color.html(ch["head"]), 0.7, 0.0, false, 0.45)
@@ -326,12 +331,25 @@ func _driver(ch: Dictionary) -> void:
 	collar.outer_radius = 0.22
 	part(collar, suit2, Vector3(0, 0.66, 0.03), Vector3.ZERO, Vector3(1, 0.6, 1), d)
 	for s in [-1.0, 1.0]:
-		part(cap(0.1, 0.55), suit, Vector3(s * 0.27, 0.38, 0.3), Vector3(1.25, 0, s * -0.35), Vector3.ONE, d)
-		part(sph(0.1), glove, Vector3(s * 0.15, 0.25, 0.62), Vector3.ZERO, Vector3.ONE, d)
+		# arms hang from a shoulder pivot so they can steer, wave and cheer
+		var sh := Node3D.new()
+		sh.position = Vector3(s * 0.27, 0.6, 0.08)
+		d.add_child(sh)
+		arms.append(sh)
+		part(cap(0.1, 0.55), suit, Vector3(s * 0.27, 0.38, 0.3) - sh.position, Vector3(1.25, 0, s * -0.35), Vector3.ONE, sh)
+		part(sph(0.1), glove, Vector3(s * 0.15, 0.25, 0.62) - sh.position, Vector3.ZERO, Vector3.ONE, sh)
 	head = Node3D.new()
 	head.position = Vector3(0, 1.1, 0.06)
 	head.scale = Vector3.ONE * 1.5
 	d.add_child(head)
+	# dizzy stars shown after being hit
+	stars = Node3D.new()
+	stars.position = Vector3(0, 1.75, 0.06)
+	stars.visible = false
+	d.add_child(stars)
+	for k in 4:
+		var st := part(sph(0.08, 8, 5), emissive(Color(1.0, 0.85, 0.2), 3.0), Vector3(cos(k * TAU / 4.0) * 0.45, 0, sin(k * TAU / 4.0) * 0.45), Vector3.ZERO, Vector3(1, 1, 0.4), stars, false)
+		st.rotation.y = k
 	part(sph(0.34, 24, 16), hm, Vector3.ZERO, Vector3.ZERO, Vector3(1, 0.95, 1), head)
 	var ears: String = ch["ears"]
 	if ch.has("mask"):
@@ -346,15 +364,27 @@ func _driver(ch: Dictionary) -> void:
 		part(sph(0.22), snout, Vector3(0, -0.12, 0.17), Vector3.ZERO, Vector3(1.3, 0.5, 0.9), head)
 		part(box(0.3, 0.025, 0.02), black, Vector3(0, -0.11, 0.37), Vector3(0, 0, 0.0), Vector3.ONE, head, false)
 	else:
+		var es: float = ch.get("eye", 1.0)
 		for s in [-1.0, 1.0]:
-			part(sph(0.085), white, Vector3(s * 0.115, 0.07, 0.27), Vector3.ZERO, Vector3(1, 1.2, 0.9), head)
-			part(sph(0.045), black, Vector3(s * 0.11, 0.07, 0.34), Vector3.ZERO, Vector3(1, 1.15, 1), head)
-			part(sph(0.014), emissive(Color.WHITE, 2.0), Vector3(s * 0.1 + 0.02, 0.1, 0.38), Vector3.ZERO, Vector3.ONE, head, false)
+			part(sph(0.085), white, Vector3(s * 0.115 * es, 0.07, 0.27), Vector3.ZERO, Vector3(1, 1.2, 0.9) * es, head)
+			part(sph(0.045), black, Vector3(s * 0.11 * es, 0.07, 0.27 + 0.07 * es), Vector3.ZERO, Vector3(1, 1.15, 1) * es, head)
+			part(sph(0.014), emissive(Color.WHITE, 2.0), Vector3(s * 0.1 * es + 0.02, 0.1, 0.28 + 0.1 * es), Vector3.ZERO, Vector3.ONE, head, false)
 			# determined eyebrows
 			part(box(0.12, 0.025, 0.03), m(Color.html(ch.get("mask", "2a1a10")).darkened(0.2), 0.6), Vector3(s * 0.12, 0.18, 0.3), Vector3(0, 0, s * 0.3), Vector3.ONE, head, false)
 		if ch.has("beak"):
 			part(sph(0.26), snout, Vector3(0, -0.06, 0.12), Vector3.ZERO, Vector3(1, 1, 0.8), head)
 			part(cyl(0.001, 0.08, 0.24, 10), m(Color.html(ch["beak"]), 0.35), Vector3(0, -0.04, 0.42), Vector3(PI / 2, 0, 0), Vector3.ONE, head)
+		elif ch.get("snout_long", false):
+			# long muzzle (wolf, crocodile)
+			part(sph(0.17), snout, Vector3(0, -0.1, 0.34), Vector3.ZERO, Vector3(1.0, 0.72, 1.9), head)
+			part(sph(0.06), black, Vector3(0, -0.04, 0.64), Vector3.ZERO, Vector3(1.3, 0.8, 1), head)
+			part(box(0.2, 0.02, 0.3), black, Vector3(0, -0.18, 0.42), Vector3.ZERO, Vector3.ONE, head, false)
+			if ch.get("teeth", false):
+				for k in 5:
+					for s2 in [-1.0, 1.0]:
+						part(cyl(0.022, 0.001, 0.06, 4), white, Vector3(s2 * 0.13, -0.17, 0.26 + k * 0.07), Vector3(PI, 0, 0), Vector3.ONE, head, false)
+				for k in 4:
+					part(cyl(0.001, 0.07, 0.12, 6), hm, Vector3(0, 0.12 - k * 0.07, -0.3 - k * 0.04), Vector3(-0.9, 0, 0), Vector3.ONE, head)
 		else:
 			part(sph(0.15), snout, Vector3(0, -0.09, 0.25), Vector3.ZERO, Vector3(1.15, 0.8, 1), head)
 			part(sph(0.055), black, Vector3(0, -0.04, 0.38), Vector3.ZERO, Vector3(1.2, 0.85, 1), head)
@@ -364,6 +394,9 @@ func _driver(ch: Dictionary) -> void:
 				part(cyl(0.001, 0.12, 0.28, 12), hm, Vector3(s * 0.2, 0.31, -0.02), Vector3(0, 0, -s * 0.35), Vector3.ONE, head)
 				if ch.has("ear_in"):
 					part(cyl(0.001, 0.06, 0.15, 8), m(Color.html(ch["ear_in"]), 0.6), Vector3(s * 0.2, 0.3, 0.04), Vector3(0, 0, -s * 0.35), Vector3.ONE, head, false)
+		elif ears == "tufts":
+			for s in [-1.0, 1.0]:
+				part(cyl(0.001, 0.08, 0.22, 8), hm, Vector3(s * 0.2, 0.3, 0.05), Vector3(0, 0, -s * 0.7), Vector3(1, 1, 0.6), head)
 		elif ears == "round":
 			for s in [-1.0, 1.0]:
 				part(sph(0.115), hm, Vector3(s * 0.23, 0.25, 0), Vector3.ZERO, Vector3(1, 1, 0.6), head)
@@ -395,6 +428,21 @@ func _driver(ch: Dictionary) -> void:
 		var bow := m(Color(1.0, 0.3, 0.55), 0.4)
 		for s in [-1.0, 1.0]:
 			part(sph(0.07), bow, Vector3(0.14 + s * 0.08, 0.3, 0.1), Vector3.ZERO, Vector3(1, 0.7, 0.5), head)
+	elif ch["name"] == "Lupu":
+		var band := TorusMesh.new()
+		band.inner_radius = 0.16
+		band.outer_radius = 0.24
+		part(band, m(Color(0.85, 0.12, 0.12), 0.6), Vector3(0, 0.7, 0.02), Vector3.ZERO, Vector3(1, 0.7, 1), d)
+		part(box(0.18, 0.12, 0.04), m(Color(0.85, 0.12, 0.12), 0.6), Vector3(0, 0.62, 0.22), Vector3(0.3, 0, 0), Vector3.ONE, d)
+	elif ch["name"] == "Bufnița":
+		var rim := TorusMesh.new()
+		rim.inner_radius = 0.1
+		rim.outer_radius = 0.125
+		for s in [-1.0, 1.0]:
+			part(rim, m(Color(0.15, 0.1, 0.05), 0.3, 0.5), Vector3(s * 0.155, 0.07, 0.37), Vector3(PI / 2, 0, 0), Vector3.ONE, head, false)
+	elif ch["name"] == "Crocu":
+		part(sph(0.35, 18, 10), m(Color(0.95, 0.85, 0.2), 0.5), Vector3(0, 0.2, -0.05), Vector3.ZERO, Vector3(1.02, 0.5, 1.02), head)
+		part(box(0.3, 0.04, 0.24), m(Color(0.95, 0.85, 0.2), 0.5), Vector3(0, 0.2, -0.36), Vector3(0.15, 0, 0), Vector3.ONE, head)
 	elif ch["name"] == "Pingo":
 		var hat := m(Color(0.9, 0.15, 0.2), 0.6)
 		part(cyl(0.001, 0.22, 0.32, 16), hat, Vector3(0, 0.42, -0.03), Vector3(-0.2, 0, 0), Vector3.ONE, head)
@@ -457,7 +505,8 @@ func _effects() -> void:
 	fm.height = 0.2
 	fm.radial_segments = 6
 	fm.rings = 3
-	fm.material = emissive(Color(1, 0.5, 0.1), 5.0)
+	fire_mat = emissive(Color(1, 0.5, 0.1), 5.0)
+	fm.material = fire_mat
 	fire.mesh = fm
 	fire.position = Vector3(0, 0.68, -1.75)
 	fire.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -475,6 +524,22 @@ func _effects() -> void:
 	fire.color_ramp = fg
 	fire.local_coords = false
 	body.add_child(fire)
+
+const FIRE_COLS := [Color(1.0, 0.55, 0.1), Color(1.0, 0.28, 0.08), Color(1.0, 0.62, 0.12), Color(0.35, 0.8, 1.0)]
+
+## exhaust fire colour by turbo tier: red, orange, blue (top tier)
+func set_fire(lvl: int, on: bool) -> void:
+	var c: Color = FIRE_COLS[clamp(lvl, 0, 3)]
+	for f in flames:
+		f.visible = on
+		if on:
+			var mt: StandardMaterial3D = f.material_override
+			mt.albedo_color = c
+			mt.emission = c
+			f.scale = Vector3(1.0 + lvl * 0.15, (0.8 + randf() * 0.7) * (1.0 + lvl * 0.25), 1.0 + lvl * 0.15)
+	if fire_mat:
+		fire_mat.albedo_color = c
+		fire_mat.emission = c
 
 func set_spark_level(lv: int, on: bool) -> void:
 	for p in sparks:

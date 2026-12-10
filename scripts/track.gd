@@ -455,6 +455,9 @@ const BORDERS := {
 	"swamp": {"kind": "fence", "wood": "5a4028", "rope": true, "curb": ["8e8a6e", "6e6a52"]},
 	"ruins": {"kind": "stone", "stone": "dcbc84", "top": "6aa040", "curb": ["e4d0a8", "c4ac84"]},
 	"meadow": {"kind": "fence", "wood": "eadfcc", "curb": ["e0d4b0", "c0b08c"]},
+	"castle": {"kind": "stone", "stone": "6a6672", "glow": "9a5aff", "curb": ["8a8494", "666070"]},
+	"lab": {"kind": "barrier", "curb": ["5aff3a", "1a1a1a"], "wall": "5aff3a", "wall2": "1a1a1a"},
+	"stadium": {"kind": "barrier", "curb": ["e5392b", "ffffff"], "wall": "ffffff", "wall2": "2f7de0"},
 }
 
 const KERB_SHADER := """
@@ -600,7 +603,7 @@ func _border(kind: String, keep: Callable, bd: Dictionary, extra := 0.0) -> void
 				var sc := Vector3(rng.randf_range(1.9, 2.3), rng.randf_range(0.75, 1.1), rng.randf_range(1.0, 1.25))
 				if kind == "ice":
 					sc.y *= 1.15
-				var tf := Transform3D(Basis(Vector3.UP, yaw).scaled(sc), Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat))
+				var tf := Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(sc), Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat))
 				var v := rng.randi() % 3
 				tfs[v].append(tf)
 				var g := rng.randf_range(0.82, 1.1)
@@ -1113,6 +1116,21 @@ func decor_mesh(kind: String) -> ArrayMesh:
 			for k in 3:
 				parts.append([_cyl(0.35, 0.35, 3.2, 10), _tr(Vector3(0, 0.35 + (0.6 if k == 2 else 0.0), (k - 1) * 0.72 if k < 2 else 0.0), Vector3(0, 0, PI / 2)), 0])
 			return merge(parts, [_mat("6b4a2a", 0.85)])
+		"tomb":
+			var parts := [[_box(1.0, 1.3, 0.25), _tr(Vector3(0, 0.6, 0), Vector3(0.08, 0, 0.05)), 0], [_cyl(0.5, 0.5, 0.25, 12), _tr(Vector3(0, 1.25, 0), Vector3(PI / 2, 0, 0.05)), 0]]
+			return merge(parts, [_mat("8a8894", 0.9)])
+		"pumpkin":
+			var parts := []
+			for k in 6:
+				parts.append([_sph(0.42, 12, 8), _tr(Vector3(cos(k * 1.05) * 0.16, 0.4, sin(k * 1.05) * 0.16), Vector3.ZERO, Vector3(0.75, 1, 0.75)), 0])
+			parts.append([_cyl(0.05, 0.07, 0.25, 6), _tr(Vector3(0, 0.85, 0)), 1])
+			parts.append([_box(0.5, 0.12, 0.05), _tr(Vector3(0, 0.3, 0.55)), 2])
+			for s2 in [-1.0, 1.0]:
+				parts.append([_box(0.12, 0.12, 0.05), _tr(Vector3(s2 * 0.15, 0.52, 0.55), Vector3(0, 0, 0.78)), 2])
+			return merge(parts, [_mat("ff7a1a", 0.6), _mat("4a6a2a", 0.8), _mat("ffd23a", 0.4, 5.0)])
+		"tank":
+			var parts := [[_cyl(1.2, 1.2, 3.0, 14), _tr(Vector3(0, 1.5, 0)), 0], [_cyl(1.25, 1.25, 0.5, 14), _tr(Vector3(0, 1.8, 0)), 1], [_sph(1.2, 14, 7), _tr(Vector3(0, 3.0, 0), Vector3.ZERO, Vector3(1, 0.4, 1)), 0]]
+			return merge(parts, [_mat("8a949e", 0.35, 0.0, 0.8), _mat("5aff3a", 0.3, 3.0)])
 		"cavecrystal":
 			var parts := []
 			for k in 6:
@@ -1314,7 +1332,7 @@ func _grass() -> void:
 
 ## curve chevrons, tyre stacks, flag poles, torches and extra arches
 func _trackside() -> void:
-	var urban: bool = theme.get("neon", false)
+	var urban: bool = theme.get("neon", false) or theme.get("tyres", false)
 	var img := Image.create(64, 32, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.85, 0.12, 0.1) if urban else Color(0.55, 0.34, 0.17))
 	for x in 64:
@@ -1671,6 +1689,280 @@ func _setpieces() -> void:
 			_port()
 		"ruins":
 			_ruins()
+		"castle":
+			_castle()
+		"lab":
+			_lab()
+		"stadium":
+			_stadium()
+
+func _stone_mat(c: String, top := "4a5a3a", amt := 0.4) -> ShaderMaterial:
+	return _shader_mat(BORDER_SHADER, {"stone": _col(c), "top": _col(top), "top_amt": amt, "glow": Color.BLACK,
+		"rough": 0.9, "ice": 0.0, "tex": _ptex(theme["rock_tex"], "diff"), "nrm": _ptex(theme["rock_tex"], "nor")})
+
+func _ucyl(r: float, h: float, segs := 14) -> ArrayMesh:
+	# cylinder with its base at the origin (for scaled multimesh instances)
+	var cm := _cyl(r, r, h, segs)
+	var arr := cm.get_mesh_arrays()
+	for v in range(arr[Mesh.ARRAY_VERTEX].size()):
+		arr[Mesh.ARRAY_VERTEX][v].y += h * 0.5
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+## spooky castle: towers and curtain walls around the track, a keep in the middle, a big moon
+func _castle() -> void:
+	var stone := _stone_mat("7a7482", "3e5230", 0.35)
+	var roof := _mat("4a2a6a", 0.6)
+	var win := _mat("ffb03a", 0.5, 4.0)
+	var towers := []
+	var i := 10
+	var side := 1.0
+	while i < N:
+		if f_tunnel[i] == 0 and f_bridge[i] == 0:
+			var lat := side * (half + 18.0)
+			var x := px[i] + nx[i] * lat
+			var z := pz[i] + nz[i] * lat
+			var k := nearest_global(x, z)
+			if absf(lat_of(k, x, z)) > half + 12.0:
+				towers.append({"p": Vector3(x, terrain_h(x, z) - 0.5, z), "side": side, "i": i})
+		i += 55
+		side = -side
+	var tcyl := _ucyl(1.0, 1.0, 16)
+	var tf := []
+	var rf := []
+	var wf := []
+	var wall_tf := []
+	for t in towers:
+		var p: Vector3 = t["p"]
+		var h := rng.randf_range(14.0, 20.0)
+		tf.append(Transform3D(Basis.IDENTITY.scaled(Vector3(3.4, h, 3.4)), p))
+		rf.append(Transform3D(Basis.IDENTITY.scaled(Vector3(4.2, 7.0, 4.2)), p + Vector3(0, h, 0)))
+		for k in 3:
+			var a := rng.randf() * TAU
+			wf.append(Transform3D(Basis(Vector3.UP, a), p + Vector3(cos(a) * 3.35, h * (0.45 + k * 0.17), -sin(a) * 3.35)))
+	# curtain walls between neighbouring towers on the same side
+	for a in towers.size():
+		for b in range(a + 1, towers.size()):
+			var pa: Vector3 = towers[a]["p"]
+			var pb: Vector3 = towers[b]["p"]
+			var d := pa.distance_to(pb)
+			if d > 25.0 and d < 75.0:
+				var mid := (pa + pb) * 0.5
+				var k := nearest_global(mid.x, mid.z)
+				if absf(lat_of(k, mid.x, mid.z)) > half + 10.0:
+					var yaw := atan2(pb.x - pa.x, pb.z - pa.z)
+					wall_tf.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(2.2, 9.0, d)), mid + Vector3(0, 4.0, 0)))
+				break
+	var tm := tcyl.duplicate()
+	tm.surface_set_material(0, stone)
+	_multi("ctower", tf, true, [], tm)
+	var cone := _cone(1.0, 1.0, 14)
+	var cm := ArrayMesh.new()
+	var ca := cone.get_mesh_arrays()
+	for v in range(ca[Mesh.ARRAY_VERTEX].size()):
+		ca[Mesh.ARRAY_VERTEX][v].y += 0.5
+	cm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ca)
+	cm.surface_set_material(0, roof)
+	_multi("croof", rf, true, [], cm)
+	var wb := _box(0.6, 1.2, 0.3)
+	wb.material = win
+	_multi("cwin", wf, false, [], wb)
+	var wm := _box(1.0, 1.0, 1.0)
+	wm.material = stone
+	_multi("cwall", wall_tf, true, [], wm)
+	# the keep at the centre, if there's room
+	var kc := center
+	var kk := nearest_global(kc.x, kc.z)
+	if Vector2(px[kk] - kc.x, pz[kk] - kc.z).length() > half + 26.0:
+		var base := Vector3(kc.x, terrain_h(kc.x, kc.z) - 0.5, kc.z)
+		var keep := MeshInstance3D.new()
+		keep.mesh = _box(22, 20, 22)
+		keep.material_override = stone
+		keep.position = base + Vector3(0, 10, 0)
+		add_child(keep)
+		for s1 in [-1.0, 1.0]:
+			for s2 in [-1.0, 1.0]:
+				var tw := MeshInstance3D.new()
+				tw.mesh = _cyl(3.6, 3.6, 30, 16)
+				tw.material_override = stone
+				tw.position = base + Vector3(s1 * 11, 15, s2 * 11)
+				add_child(tw)
+				var rr := MeshInstance3D.new()
+				rr.mesh = _cone(4.6, 9.0, 16)
+				rr.material_override = roof
+				rr.position = base + Vector3(s1 * 11, 34.5, s2 * 11)
+				add_child(rr)
+				for k in 3:
+					var w := MeshInstance3D.new()
+					w.mesh = _box(1.0, 1.8, 0.3)
+					w.material_override = win
+					w.position = base + Vector3(s1 * 5 + k * 2.0 - 2.0, 8 + k * 4, s2 * 11.05)
+					add_child(w)
+	# a big moon
+	var moon := MeshInstance3D.new()
+	moon.mesh = _sph(38.0, 24, 14)
+	moon.material_override = _mat("e8ecff", 0.9, 2.2)
+	moon.position = center + Vector3(-sin(sun.rotation.y) * 600.0, 260.0, -cos(sun.rotation.y) * 600.0)
+	moon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(moon)
+
+## mad lab: big tanks of glowing goo, pipes along the track, smoking chimneys
+func _lab() -> void:
+	var metal := _mat("9aa4ae", 0.35, 0.0, 0.8)
+	var dark := _mat("3a4048", 0.5, 0.0, 0.6)
+	var goo := _mat("5aff3a", 0.3, 3.0)
+	var tank_tf := []
+	var band_tf := []
+	var dome_tf := []
+	var i := 20
+	var side := 1.0
+	while i < N:
+		if f_tunnel[i] == 0:
+			var lat := side * (half + 14.0)
+			var x := px[i] + nx[i] * lat
+			var z := pz[i] + nz[i] * lat
+			var k := nearest_global(x, z)
+			if absf(lat_of(k, x, z)) > half + 9.0:
+				var p := Vector3(x, terrain_h(x, z) - 0.2, z)
+				var h := rng.randf_range(8.0, 14.0)
+				tank_tf.append(Transform3D(Basis.IDENTITY.scaled(Vector3(3.2, h, 3.2)), p))
+				band_tf.append(Transform3D(Basis.IDENTITY.scaled(Vector3(3.3, 1.6, 3.3)), p + Vector3(0, h * 0.55, 0)))
+				dome_tf.append(Transform3D(Basis.IDENTITY.scaled(Vector3(3.2, 1.6, 3.2)), p + Vector3(0, h, 0)))
+				if rng.randf() < 0.5:
+					var sm := CPUParticles3D.new()
+					sm.amount = 16
+					sm.lifetime = 3.0
+					sm.position = p + Vector3(0, h + 1.5, 0)
+					sm.direction = Vector3(0, 1, 0)
+					sm.spread = 15.0
+					sm.initial_velocity_min = 1.5
+					sm.initial_velocity_max = 3.0
+					sm.gravity = Vector3(0.6, 0.5, 0)
+					sm.scale_amount_min = 1.5
+					sm.scale_amount_max = 3.5
+					var q := SphereMesh.new()
+					q.radius = 0.6
+					q.height = 1.2
+					q.radial_segments = 6
+					q.rings = 3
+					var qm := StandardMaterial3D.new()
+					qm.albedo_color = Color(0.7, 1.0, 0.75, 0.35)
+					qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+					q.material = qm
+					sm.mesh = q
+					add_child(sm)
+		i += 38
+		side = -side
+	var t := _ucyl(1.0, 1.0, 18)
+	t.surface_set_material(0, metal)
+	_multi("tank", tank_tf, true, [], t)
+	var b := _ucyl(1.0, 1.0, 18)
+	b.surface_set_material(0, goo)
+	_multi("tankband", band_tf, false, [], b)
+	var d := _sph(1.0, 16, 8)
+	d.material = metal
+	_multi("tankdome", dome_tf, true, [], d)
+	# overhead pipes beside the road
+	var pipe_tf := []
+	var post_tf := []
+	for s in [-1.0, 1.0]:
+		for j in range(0, N, 3):
+			if f_tunnel[j] == 1 or f_bridge[j] == 1:
+				continue
+			if (j / 90) % 2 == (0 if s > 0 else 1):
+				continue
+			var lat: float = s * (half + 5.0)
+			var p := Vector3(px[j] + nx[j] * lat, py[j] + 5.5, pz[j] + nz[j] * lat)
+			pipe_tf.append(Transform3D(Basis(Vector3.UP, heading_at(j)) * Basis(Vector3.RIGHT, PI * 0.5), p))
+			if j % 15 == 0:
+				post_tf.append(Transform3D(Basis.IDENTITY, Vector3(p.x, py[j] + 2.75, p.z)))
+	var pm := _cyl(0.45, 0.45, seg * 3.2, 10)
+	pm.material = _mat("c86a2a", 0.4, 0.0, 0.6)
+	_multi("pipe", pipe_tf, true, [], pm)
+	var po := _box(0.3, 5.5, 0.3)
+	po.material = dark
+	_multi("pipepost", post_tf, true, [], po)
+
+const CROWD_SHADER := """
+shader_type spatial;
+uniform float rows = 5.0;
+float h(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 15731.7); }
+void fragment() {
+	vec2 g = vec2(UV.x * 60.0, UV.y * rows);
+	vec2 id = floor(g);
+	vec2 f = fract(g);
+	float r = h(id);
+	float bob = 0.1 * sin(TIME * (6.0 + r * 5.0) + r * 30.0) * step(0.5, r);
+	float head = smoothstep(0.32, 0.26, length(f - vec2(0.5, 0.62 + bob)));
+	float bodyp = smoothstep(0.42, 0.36, abs(f.x - 0.5)) * step(f.y, 0.5 + bob);
+	vec3 shirt = 0.5 + 0.5 * cos(6.2831 * (r + vec3(0.0, 0.33, 0.67)));
+	vec3 col = mix(vec3(0.12, 0.13, 0.16), shirt, bodyp);
+	col = mix(col, vec3(0.95, 0.78, 0.6) * (0.7 + 0.4 * h(id + 3.0)), head);
+	ALBEDO = col;
+	ROUGHNESS = 0.9;
+}
+"""
+
+## stadium: grandstands full of fans along the straights, floodlight towers
+func _stadium() -> void:
+	var crowd := _shader_mat(CROWD_SHADER, {"rows": 5.0})
+	var conc := _mat("c8c4bc", 0.85)
+	var stand_tf := []
+	var crowd_tf := []
+	for s in [-1.0, 1.0]:
+		var j := 0
+		while j < N:
+			var a := heading_at(j)
+			var b := heading_at((j + 24) % N)
+			var lat: float = s * (half + 10.0)
+			var x := px[j] + nx[j] * lat
+			var z := pz[j] + nz[j] * lat
+			var k := nearest_global(x, z)
+			var clear := absf(lat_of(k, x, z)) > half + 7.0
+			var x2 := px[(j + 12) % N] + nx[(j + 12) % N] * lat
+			var z2 := pz[(j + 12) % N] + nz[(j + 12) % N] * lat
+			clear = clear and absf(lat_of(nearest_global(x2, z2), x2, z2)) > half + 7.0
+			if absf(wrapf(b - a, -PI, PI)) < 0.2 and f_bridge[j] == 0 and clear:
+				var mid := (j + 6) % N
+				var p := Vector3(px[mid] + nx[mid] * lat, terrain_h(px[mid] + nx[mid] * lat, pz[mid] + nz[mid] * lat) - 0.3, pz[mid] + nz[mid] * lat)
+				var yaw := heading_at(mid) + (0.0 if s > 0 else PI)
+				var basis := Basis(Vector3.UP, yaw + PI * 0.5)
+				for tier in 5:
+					var off := Vector3(0, 0.8 + tier * 1.3, 0) + basis * Vector3(0, 0, 1.3 * tier)
+					stand_tf.append(Transform3D(basis * Basis.from_scale(Vector3(seg * 12.0, 1.3, 1.4)), p + off - Vector3(0, 0.65, 0)))
+				# tilted crowd surface across the tiers
+				crowd_tf.append(Transform3D(basis * Basis(Vector3.RIGHT, -0.785) * Basis.from_scale(Vector3(seg * 12.0, 1.0, 9.2)), p + Vector3(0, 4.2, 0) + basis * Vector3(0, 0, 2.6)))
+				j += 12
+			else:
+				j += 4
+	var bx := _box(1.0, 1.0, 1.0)
+	bx.material = conc
+	_multi("stand", stand_tf, true, [], bx)
+	var cb := PlaneMesh.new()
+	cb.size = Vector2(1, 1)
+	cb.material = crowd
+	_multi("crowd", crowd_tf, false, [], cb)
+	# floodlights around the arena
+	for k in 6:
+		var a := k * TAU / 6.0 + 0.3
+		var p := center + Vector3(cos(a), 0, sin(a)) * (radius - 30.0)
+		var nk := nearest_global(p.x, p.z)
+		if Vector2(px[nk] - p.x, pz[nk] - p.z).length() < half + 8.0:
+			continue
+		p.y = terrain_h(p.x, p.z)
+		var pole := MeshInstance3D.new()
+		pole.mesh = _cyl(0.4, 0.6, 26.0, 8)
+		pole.material_override = _mat("b8bcc4", 0.4, 0.0, 0.7)
+		pole.position = p + Vector3(0, 13, 0)
+		add_child(pole)
+		var lamp := MeshInstance3D.new()
+		lamp.mesh = _box(5.0, 3.0, 0.8)
+		lamp.material_override = _mat("fffbe8", 0.3, 4.0)
+		lamp.position = p + Vector3(0, 27, 0)
+		lamp.rotation.y = -a + PI * 0.5
+		add_child(lamp)
 
 ## ancient gateways over the road and broken colonnades beside it
 func _ruins() -> void:
@@ -1693,7 +1985,7 @@ func _ruins() -> void:
 			col_c.append(Color.WHITE)
 			blk_tf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(2.6, 1.2, 2.6)), p + Vector3(0, 9.6, 0)))
 			blk_c.append(Color(0.95, 0.95, 0.95))
-		var lin := Basis(Vector3.UP, yaw + PI * 0.5).scaled(Vector3(w * 2.0 + 3.0, 1.6, 2.4))
+		var lin := Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(w * 2.0 + 3.0, 1.6, 2.4))
 		blk_tf.append(Transform3D(lin, Vector3(px[i], py[i] + 10.6, pz[i])))
 		blk_c.append(Color(1.0, 0.97, 0.9))
 	# broken colonnades every ~60 m, set back from the road

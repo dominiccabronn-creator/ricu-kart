@@ -21,9 +21,36 @@ var map_pts := PackedVector2Array()
 var map_scale := 1.0
 var map_off := Vector2.ZERO
 var roll_i := 0
-var drift_gauge: Control
+var boost_bar: ProgressBar
 var speed_fx: ColorRect
 var speed_amt := 0.0
+var gauge: Control
+var gauge_a := 0.0
+var pop_l: Label
+var pop_tw: Tween
+var tint_r: ColorRect
+var tint_tw: Tween
+var splat_r: ColorRect
+var splat_tw: Tween
+var item_name_l: Label
+
+const SPLAT_SHADER := """
+shader_type canvas_item;
+uniform float amount = 0.0;
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void fragment() {
+	vec2 p = UV * vec2(5.0, 3.0);
+	vec2 i = floor(p);
+	float d = 9.0;
+	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+		vec2 c = i + vec2(float(x), float(y));
+		vec2 o = vec2(h(c), h(c + 7.3));
+		d = min(d, length(p - c - o) - 0.35 - 0.3 * h(c + 3.1));
+	}
+	float a = smoothstep(0.08, -0.05, d) * amount;
+	COLOR = vec4(vec3(0.25, 0.75, 0.2) + 0.15 * h(i), a * 0.92);
+}
+"""
 
 const SPEED_SHADER := """
 shader_type canvas_item;
@@ -87,11 +114,6 @@ func build() -> void:
 	map.draw.connect(_draw_map)
 	tl.add_child(map)
 	_prep_map()
-	drift_gauge = Control.new()
-	drift_gauge.custom_minimum_size = Vector2(170, 45)
-	drift_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	drift_gauge.draw.connect(_draw_drift)
-	tl.add_child(drift_gauge)
 	time_l = UiKit.label("0:00.0", 38, Color.WHITE, 9)
 	time_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	time_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -126,28 +148,157 @@ func build() -> void:
 	big_l.set_anchors_preset(Control.PRESET_CENTER)
 	big_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	big_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	big_l.size = Vector2(900, 200)
 	big_l.offset_left = -450
 	big_l.offset_top = -190
+	big_l.size = Vector2(900, 200)
 	big_l.pivot_offset = Vector2(450, 100)
 	big_l.modulate.a = 0.0
 	root.add_child(big_l)
 	toast_l = UiKit.label("", 42, Color.WHITE, 10)
 	toast_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	toast_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	toast_l.size = Vector2(900, 60)
 	toast_l.offset_left = -450
-	toast_l.offset_top = 120
+	toast_l.offset_top = 150
+	toast_l.size = Vector2(900, 60)
 	toast_l.modulate.a = 0.0
 	root.add_child(toast_l)
 	wrong_l = UiKit.label("DIRECȚIE GREȘITĂ!", 56, Color.html("ff5a3a"), 12)
 	wrong_l.set_anchors_preset(Control.PRESET_CENTER)
 	wrong_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	wrong_l.size = Vector2(900, 80)
 	wrong_l.offset_left = -450
 	wrong_l.offset_top = -40
+	wrong_l.size = Vector2(900, 80)
 	wrong_l.visible = false
 	root.add_child(wrong_l)
+	pop_l = UiKit.label("", 54, Color.html("ffcf3a"), 14)
+	pop_l.set_anchors_preset(Control.PRESET_CENTER)
+	pop_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pop_l.offset_left = -350
+	pop_l.offset_top = -80
+	pop_l.size = Vector2(700, 80)
+	pop_l.pivot_offset = Vector2(350, 40)
+	pop_l.modulate.a = 0.0
+	root.add_child(pop_l)
+	item_name_l = UiKit.label("", 22, Color.WHITE, 7)
+	item_name_l.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	item_name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	item_name_l.offset_left = -330
+	item_name_l.offset_top = 124
+	item_name_l.size = Vector2(306, 30)
+	root.add_child(item_name_l)
+	gauge = Control.new()
+	gauge.set_anchors_preset(Control.PRESET_FULL_RECT)
+	gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gauge.draw.connect(_draw_gauge)
+	root.add_child(gauge)
+	tint_r = ColorRect.new()
+	tint_r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tint_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tint_r.color = Color(0, 0, 0, 0)
+	root.add_child(tint_r)
+	splat_r = ColorRect.new()
+	splat_r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	splat_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var spm := ShaderMaterial.new()
+	var sps := Shader.new()
+	sps.code = SPLAT_SHADER
+	spm.shader = sps
+	splat_r.material = spm
+	splat_r.visible = false
+	root.add_child(splat_r)
+
+## turbo gauge (fills while power sliding), speed and reserve bar, bottom centre
+func _draw_gauge() -> void:
+	var p: Kart = race.player
+	var vs := gauge.get_viewport_rect().size
+	var u: float = clamp(min(vs.x, vs.y) / 420.0, 0.8, 1.8)
+	var w := 150.0 * u
+	var hgt := 15.0 * u
+	var c := Vector2(vs.x * 0.5, 34.0 + 46.0 * u)
+	var fire_cols := [Color.WHITE, Color.html("ff5a2a"), Color.html("ffae2a"), Color.html("6fd8ff")]
+	# speed
+	var kmh := int(abs(p.s) * 3.9)
+	var fc: Color = fire_cols[clamp(p.fire_lvl, 0, 3)] if p.boost > 0.0 else Color.WHITE
+	_txt(gauge, c + Vector2(-w * 0.5 - 52 * u, 6 * u), "%d" % kmh, int(30 * u), fc)
+	_txt(gauge, c + Vector2(-w * 0.5 - 52 * u, 24 * u), "km/h", int(13 * u), Color(1, 1, 1, 0.8))
+	# reserve bar
+	var rr := Rect2(c + Vector2(-w * 0.5, hgt * 0.5 + 8 * u), Vector2(w, 6 * u))
+	gauge.draw_rect(rr, Color(0, 0, 0, 0.45))
+	gauge.draw_rect(Rect2(rr.position, Vector2(w * clamp(p.reserve / 6.0, 0.0, 1.0), rr.size.y)), Color.html("ffae2a"))
+	# slide gauge
+	gauge_a = lerp(gauge_a, 1.0 if p.dr != 0 else 0.0, 0.25)
+	if gauge_a < 0.03:
+		return
+	var a := gauge_a
+	var r := Rect2(c - Vector2(w * 0.5, hgt * 0.5), Vector2(w, hgt))
+	gauge.draw_rect(r.grow(3 * u), Color(0, 0, 0, 0.55 * a))
+	gauge.draw_rect(Rect2(r.position + Vector2(w * Kart.WIN_LO, 0), Vector2(w * (Kart.WIN_PERF - Kart.WIN_LO), hgt)), Color(1.0, 0.8, 0.2, 0.35 * a))
+	gauge.draw_rect(Rect2(r.position + Vector2(w * Kart.WIN_PERF, 0), Vector2(w * (1.0 - Kart.WIN_PERF), hgt)), Color(1.0, 0.3, 0.15, 0.45 * a))
+	var fill := Color.WHITE.lerp(Color.html("ff8a1f"), p.meter)
+	if p.backfire > 0.0:
+		fill = Color(0.3, 0.3, 0.3)
+	elif p.meter >= Kart.WIN_PERF:
+		fill = Color.html("ff3a1a") if int(Time.get_ticks_msec() / 60) % 2 == 0 else Color.html("ffe03a")
+	gauge.draw_rect(Rect2(r.position, Vector2(w * p.meter, hgt)), Color(fill, a))
+	gauge.draw_rect(r, Color(1, 1, 1, 0.8 * a), false, 2.0 * u)
+	for k in 3:
+		var pc := c + Vector2(w * 0.5 + (16 + k * 16) * u, 0)
+		gauge.draw_circle(pc, 6 * u, Color(0, 0, 0, 0.5 * a))
+		if k < p.slide_n:
+			gauge.draw_circle(pc, 5 * u, Color(fire_cols[min(3, 1 + k)], a))
+
+func _txt(ci: CanvasItem, c: Vector2, t: String, fs: int, col: Color) -> void:
+	var f: Font = Game.title_font
+	var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	ci.draw_string_outline(f, c - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, max(4, fs / 5), Color(0, 0, 0, 0.6))
+	ci.draw_string(f, c - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+func pop(text: String, col: Color, dur := 0.9) -> void:
+	pop_l.text = text
+	pop_l.label_settings.font_color = col
+	if pop_tw:
+		pop_tw.kill()
+	pop_l.scale = Vector2(0.4, 0.4)
+	pop_l.modulate.a = 1.0
+	pop_l.offset_top = -80
+	pop_tw = create_tween()
+	pop_tw.tween_property(pop_l, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pop_tw.tween_interval(dur * 0.5)
+	pop_tw.set_parallel(true)
+	pop_tw.tween_property(pop_l, "modulate:a", 0.0, dur * 0.5)
+	pop_tw.tween_property(pop_l, "offset_top", -120.0, dur * 0.5)
+
+func hint(text: String, dur := 6.0) -> void:
+	var l := UiKit.label(text, 26, Color.WHITE, 8)
+	l.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.offset_left = -380
+	l.offset_top = 190
+	l.size = Vector2(760, 80)
+	root.add_child(l)
+	var tw := create_tween()
+	tw.tween_interval(dur)
+	tw.tween_property(l, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(l.queue_free)
+
+func tint(col: Color, dur: float) -> void:
+	if tint_tw:
+		tint_tw.kill()
+	tint_r.color = col
+	tint_tw = create_tween()
+	tint_tw.tween_interval(max(0.0, dur - 0.6))
+	tint_tw.tween_property(tint_r, "color:a", 0.0, 0.6)
+
+func splat(dur: float) -> void:
+	if splat_tw:
+		splat_tw.kill()
+	splat_r.visible = true
+	splat_r.material.set_shader_parameter("amount", 1.0)
+	splat_tw = create_tween()
+	splat_tw.tween_interval(dur * 0.5)
+	splat_tw.tween_method(func(v): splat_r.material.set_shader_parameter("amount", v), 1.0, 0.0, dur * 0.5)
+	splat_tw.tween_callback(func(): splat_r.visible = false)
 
 func _prep_map() -> void:
 	var tr: Track = race.track
@@ -188,20 +339,6 @@ func _draw_map() -> void:
 			map.draw_circle(p, 6.0, Color(0.1, 0.1, 0.1))
 			map.draw_circle(p, 4.5, c)
 
-func _draw_drift() -> void:
-	var charge: float = race.player.charge
-	var perfect := charge >= Kart.PERFECT_START and charge <= Kart.PERFECT_END
-	var ink := Color.html("72ffe0") if perfect else Color.html("ffcd60")
-	var caption := "ELIBEREAZĂ!" if perfect else "DERAPAJ"
-	var width := 160.0
-	drift_gauge.draw_string_outline(UiKit.title_font, Vector2(2, 20), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, 5, Color.BLACK)
-	drift_gauge.draw_string(UiKit.title_font, Vector2(2, 20), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, ink)
-	drift_gauge.draw_rect(Rect2(0, 27, width + 4, 16), Color.html("172330"))
-	drift_gauge.draw_rect(Rect2(2, 29, width * minf(charge / Kart.PERFECT_END, 1.0), 12), ink)
-	for threshold: float in [Kart.DRIFT_FIRST, Kart.DRIFT_SECOND, Kart.PERFECT_START]:
-		var x := 2.0 + width * threshold / Kart.PERFECT_END
-		drift_gauge.draw_line(Vector2(x, 27), Vector2(x, 43), Color.WHITE, 2.0)
-
 func _draw_item() -> void:
 	var c := Vector2(55, 55)
 	var p: Kart = race.player
@@ -213,6 +350,9 @@ func _draw_item() -> void:
 		it = Race.ITEMS[roll_i % Race.ITEMS.size()]
 	if it != "":
 		UiKit.draw_item(item_box, it, c, 38.0)
+	if p.fruit >= 10 and not rolling and p.item != "":
+		item_box.draw_rect(Rect2(Vector2(4, 4), Vector2(102, 102)), Color.html("ff8a1f"), false, 3.0)
+		item_box.draw_rect(Rect2(Vector2(10, 10), Vector2(90, 90)), Color(1.0, 0.55, 0.1, 0.25 + 0.2 * sin(Time.get_ticks_msec() * 0.01)), false, 4.0)
 
 func refresh() -> void:
 	var p: Kart = race.player
@@ -223,12 +363,11 @@ func refresh() -> void:
 	fruit_l.label_settings.font_color = Color.html("ffcf3a") if p.fruit >= 10 else Color.WHITE
 	if p.roll > 0.0:
 		roll_i += 1
-	speed_amt = lerp(speed_amt, 1.0 if p.boost > 0.0 else 0.0, 0.12)
+	speed_amt = lerp(speed_amt, (0.6 + 0.2 * p.fire_lvl) if p.boost > 0.0 else 0.0, 0.12)
+	item_name_l.text = "" if (p.item == "" or p.roll > 0.0) else (Race.ITEM_NAMES.get(p.item, "") + (" SUPER" if p.fruit >= 10 else ""))
+	gauge.queue_redraw()
 	speed_fx.material.set_shader_parameter("amount", speed_amt)
 	speed_fx.visible = speed_amt > 0.02
-	drift_gauge.visible = p.dr != 0 and not p.fin
-	if drift_gauge.visible:
-		drift_gauge.queue_redraw()
 	item_box.queue_redraw()
 	map.queue_redraw()
 
