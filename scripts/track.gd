@@ -199,21 +199,59 @@ shader_type spatial;
 uniform vec4 c1 : source_color;
 uniform vec4 c2 : source_color;
 uniform vec4 c3 : source_color;
+uniform vec4 sand : source_color;
+uniform vec4 rock : source_color;
 uniform float rough = 0.9;
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
 uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap;
 varying vec3 wp;
-void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+varying vec3 wn;
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
 void fragment() {
 	vec2 uv = wp.xz;
 	float n = texture(ntex, uv * 0.006).r;
 	float n2 = texture(ntex, uv * 0.045).r;
+	float n3 = texture(ntex, uv * 0.21).r;
 	vec3 col = mix(c1.rgb, c2.rgb, smoothstep(0.3, 0.7, n));
 	col = mix(col, c3.rgb, smoothstep(0.6, 0.85, n2) * 0.55);
+	col *= 0.9 + n3 * 0.2;
+	float slope = smoothstep(0.92, 0.72, wn.y);
+	col = mix(col, rock.rgb * (0.85 + n2 * 0.3), slope);
+	float shore = smoothstep(0.35, -0.6, wp.y + n2 * 0.4);
+	col = mix(col, sand.rgb * (0.9 + n3 * 0.15), shore);
 	ALBEDO = col;
-	ROUGHNESS = rough;
+	ROUGHNESS = mix(rough, 0.95, slope);
 	NORMAL_MAP = texture(nrm, uv * 0.08).rgb;
-	NORMAL_MAP_DEPTH = 0.5;
+	NORMAL_MAP_DEPTH = 0.6 + slope;
+}
+"""
+
+const SKY_SHADER := """
+shader_type sky;
+uniform vec4 top : source_color;
+uniform vec4 hor : source_color;
+uniform vec4 sun_col : source_color;
+uniform vec4 cloud_col : source_color;
+uniform float cloud_amount = 0.5;
+uniform sampler2D cloud_noise : repeat_enable, filter_linear_mipmap;
+void sky() {
+	vec3 d = EYEDIR;
+	float h = clamp(d.y, 0.0, 1.0);
+	vec3 col = mix(hor.rgb, top.rgb, pow(h, 0.55));
+	if (d.y < 0.0) { col = mix(hor.rgb, hor.rgb * 0.8, clamp(-d.y * 4.0, 0.0, 1.0)); }
+	float sd = max(dot(d, LIGHT0_DIRECTION), 0.0);
+	col += sun_col.rgb * (pow(sd, 900.0) * 10.0 + pow(sd, 10.0) * 0.35 + pow(sd, 3.0) * 0.08);
+	if (d.y > 0.01) {
+		vec2 uv = d.xz / (d.y + 0.08) * 0.12 + vec2(TIME * 0.002, TIME * 0.001);
+		float n = texture(cloud_noise, uv).r * 0.65 + texture(cloud_noise, uv * 2.6 + 0.3).r * 0.35;
+		float c = smoothstep(1.0 - cloud_amount, 1.0 - cloud_amount + 0.22, n) * smoothstep(0.01, 0.22, d.y);
+		vec3 cc = cloud_col.rgb * mix(0.78, 1.08, smoothstep(0.4, 0.9, n)) + sun_col.rgb * pow(sd, 6.0) * 0.4;
+		col = mix(col, cc, c * 0.92);
+	}
+	COLOR = col;
 }
 """
 
@@ -391,33 +429,102 @@ func _add_mesh(m: Mesh, mat: Material, shadow: bool) -> MeshInstance3D:
 	return mi
 
 # ---------------------------------------------------------------- terrain & liquid
+var tgrid := PackedFloat32Array()
+var tres := 96
+var tsize := 1.0
+var torigin := Vector2.ZERO
+var hill_noise := FastNoiseLite.new()
+var hill_amp := 8.0
+
+## distance from the track edge (metres) on a coarse grid, via bucketed track samples
+func _distance_grid() -> PackedFloat32Array:
+	var buckets := {}
+	var bs := 16.0
+	for i in range(0, N, 2):
+		var key := Vector2i(int(floor(px[i] / bs)), int(floor(pz[i] / bs)))
+		if not buckets.has(key):
+			buckets[key] = []
+		buckets[key].append(i)
+	var out := PackedFloat32Array()
+	out.resize((tres + 1) * (tres + 1))
+	for gz in tres + 1:
+		for gx in tres + 1:
+			var x := torigin.x + gx * tsize
+			var z := torigin.y + gz * tsize
+			var kx := int(floor(x / bs))
+			var kz := int(floor(z / bs))
+			var best := 1e9
+			for dz in range(-3, 4):
+				for dx in range(-3, 4):
+					var lst = buckets.get(Vector2i(kx + dx, kz + dz))
+					if lst == null:
+						continue
+					for i in lst:
+						var dd := (x - px[i]) * (x - px[i]) + (z - pz[i]) * (z - pz[i])
+						if dd < best:
+							best = dd
+			out[gz * (tres + 1) + gx] = min(sqrt(best), 50.0) - half
+	return out
+
+func _height_from(x: float, z: float, dedge: float) -> float:
+	var hn := hill_noise.get_noise_2d(x, z) * 0.5 + 0.5
+	var h := hn * hn * hill_amp * smoothstep(4.0, 34.0, dedge) - 0.06
+	var r := Vector2(x - center.x, z - center.z).length()
+	h = lerp(h, -5.0, smoothstep(radius - 30.0, radius + 6.0, r))
+	return h
+
+## terrain height at any world point (bilinear on the grid)
+func terrain_h(x: float, z: float) -> float:
+	var fx: float = clamp((x - torigin.x) / tsize, 0.0, tres - 0.001)
+	var fz: float = clamp((z - torigin.y) / tsize, 0.0, tres - 0.001)
+	var ix := int(fx)
+	var iz := int(fz)
+	var ax := fx - ix
+	var az := fz - iz
+	var w := tres + 1
+	var h0: float = lerp(tgrid[iz * w + ix], tgrid[iz * w + ix + 1], ax)
+	var h1: float = lerp(tgrid[(iz + 1) * w + ix], tgrid[(iz + 1) * w + ix + 1], ax)
+	return lerp(h0, h1, az)
+
 func _terrain() -> void:
+	hill_noise.seed = rng.randi()
+	hill_noise.frequency = 0.012
+	hill_noise.fractal_octaves = 3
+	hill_amp = float({"beach": 7.0, "jungle": 16.0, "volcano": 20.0, "ice": 14.0}[def["theme"]])
+	var ext := radius + 40.0
+	tsize = ext * 2.0 / tres
+	torigin = Vector2(center.x - ext, center.z - ext)
+	var dist := _distance_grid()
+	tgrid.resize((tres + 1) * (tres + 1))
+	for gz in tres + 1:
+		for gx in tres + 1:
+			var k := gz * (tres + 1) + gx
+			tgrid[k] = _height_from(torigin.x + gx * tsize, torigin.y + gz * tsize, dist[k])
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for gz in tres + 1:
+		for gx in tres + 1:
+			st.set_uv(Vector2(gx, gz) / tres)
+			st.add_vertex(Vector3(torigin.x + gx * tsize, tgrid[gz * (tres + 1) + gx], torigin.y + gz * tsize))
+	for gz in tres:
+		for gx in tres:
+			var a := gz * (tres + 1) + gx
+			var b := a + 1
+			var c := a + tres + 1
+			var d := c + 1
+			for i in [a, b, c, b, d, c]:
+				st.add_index(i)
+	st.generate_normals()
+	st.generate_tangents()
+	var sand_c: String = {"beach": "f2dca5", "jungle": "a89068", "volcano": "241c1b", "ice": "dfe9f5"}[def["theme"]]
+	var rock_c: String = {"beach": "a99a86", "jungle": "6f6a5e", "volcano": "3a2f2d", "ice": "a9bccf"}[def["theme"]]
 	var gm := _shader_mat(GROUND_SHADER, {
 		"c1": _col(theme["ground"][0]), "c2": _col(theme["ground"][1]), "c3": _col(theme["ground"][2]),
+		"sand": _col(sand_c), "rock": _col(rock_c),
 		"rough": 0.35 if def["theme"] == "ice" else 0.92,
 		"ntex": _noise_tex(0.015), "nrm": _noise_tex(0.08, true, true)})
-	var island := CylinderMesh.new()
-	island.top_radius = radius
-	island.bottom_radius = radius + 6.0
-	island.height = 2.0
-	island.radial_segments = 72
-	island.rings = 1
-	var im := _add_mesh(island, gm, false)
-	im.position = center + Vector3(0, -1.02, 0)
-	var shore := CylinderMesh.new()
-	shore.top_radius = radius + 14.0
-	shore.bottom_radius = radius + 22.0
-	shore.height = 2.0
-	shore.radial_segments = 72
-	var sm := StandardMaterial3D.new()
-	match def["theme"]:
-		"beach": sm.albedo_color = Color.html("f2dca5")
-		"jungle": sm.albedo_color = Color.html("b9a37a")
-		"volcano": sm.albedo_color = Color.html("2b2222")
-		_: sm.albedo_color = Color.html("dfe9f5")
-	sm.roughness = 0.95
-	var shm := _add_mesh(shore, sm, false)
-	shm.position = center + Vector3(0, -1.45, 0)
+	var gi := _add_mesh(st.commit(), gm, false)
+	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var liq := PlaneMesh.new()
 	liq.size = Vector2(radius * 9.0, radius * 9.0)
 	liq.subdivide_width = 60
@@ -438,13 +545,9 @@ func _environment() -> void:
 	var we := WorldEnvironment.new()
 	env = Environment.new()
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = _col(theme["sky_top"])
-	sm.sky_horizon_color = _col(theme["sky_hor"])
-	sm.ground_horizon_color = _col(theme["sky_hor"])
-	sm.ground_bottom_color = _col(theme["fog"]).darkened(0.3)
-	sm.sky_curve = 0.12
-	sm.sun_angle_max = 30.0
+	var cloud_col: String = {"beach": "ffffff", "jungle": "f4fff4", "volcano": "6e3a34", "ice": "ffffff"}[def["theme"]]
+	var cloud_amt: float = {"beach": 0.42, "jungle": 0.55, "volcano": 0.62, "ice": 0.4}[def["theme"]]
+	var sm := _shader_mat(SKY_SHADER, {"top": _col(theme["sky_top"]), "hor": _col(theme["sky_hor"]), "sun_col": _col(theme["sun"]), "cloud_col": _col(cloud_col), "cloud_amount": cloud_amt, "cloud_noise": _noise_tex(0.012, true, false, 512)})
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -467,6 +570,19 @@ func _environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.18
 	env.adjustment_contrast = 1.06
+	if RenderingServer.get_current_rendering_method() == "forward_plus" and int(Game.setting("quality")) >= 3:
+		env.ssao_enabled = true
+		env.ssao_radius = 1.6
+		env.ssao_intensity = 2.2
+		env.ssil_enabled = true
+		env.ssil_intensity = 0.7
+		env.ssr_enabled = true
+		env.ssr_max_steps = 48
+		env.volumetric_fog_enabled = def["theme"] in ["jungle", "volcano"]
+		env.volumetric_fog_density = 0.006 if def["theme"] == "jungle" else 0.005
+		env.volumetric_fog_albedo = _col(theme["fog"])
+		env.volumetric_fog_emission = Color(0.5, 0.15, 0.05) if def["theme"] == "volcano" else Color.BLACK
+		env.volumetric_fog_emission_energy = 0.4
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
@@ -474,8 +590,9 @@ func _environment() -> void:
 	sun.light_energy = theme["sun_e"]
 	sun.rotation_degrees = Vector3(-52, -35, 0) if def["theme"] != "volcano" else Vector3(-22, 60, 0)
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 70.0
+	var ultra := int(Game.setting("quality")) >= 3
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if ultra else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 130.0 if ultra else 75.0
 	sun.shadow_blur = 1.5
 	add_child(sun)
 
@@ -614,15 +731,18 @@ func decor_mesh(kind: String) -> ArrayMesh:
 			return merge(parts, [cm])
 	return merge([[_box(1, 1, 1), _tr(Vector3(0, 0.5, 0)), 0]], [_mat("ff00ff")])
 
-func _multi(kind: String, transforms: Array, shadow := true) -> void:
+func _multi(kind: String, transforms: Array, shadow := true, colors := [], mesh: Mesh = null) -> void:
 	if transforms.is_empty():
 		return
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = decor_mesh(kind)
+	mm.use_colors = not colors.is_empty()
+	mm.mesh = mesh if mesh else decor_mesh(kind)
 	mm.instance_count = transforms.size()
 	for i in transforms.size():
 		mm.set_instance_transform(i, transforms[i])
+		if mm.use_colors:
+			mm.set_instance_color(i, colors[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -633,64 +753,267 @@ func _decor() -> void:
 	var buckets := {}
 	for k in kinds:
 		buckets[k] = []
-	var glb_spots := []
-	for i in range(0, N, 5):
+	for i in range(0, N, 4):
 		for s in [-1.0, 1.0]:
-			if rng.randf() < 0.35:
+			if rng.randf() < 0.3:
 				continue
-			var d: float = s * rng.randf_range(half + 5.0, half + 34.0)
+			var d: float = s * rng.randf_range(half + 5.0, half + 40.0)
 			var x := px[i] + nx[i] * d
 			var z := pz[i] + nz[i] * d
 			if not off_track(x, z, half + 4.0):
 				continue
-			if Vector2(x - center.x, z - center.z).length() > radius - 4.0:
+			if Vector2(x - center.x, z - center.z).length() > radius - 12.0:
 				continue
 			var k: String = kinds[rng.randi() % kinds.size()]
-			var sc := rng.randf_range(0.8, 1.4)
-			var t := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(x, 0, z))
-			if k == "tents" or k == "forest":
-				if glb_spots.size() < 14 and abs(d) > half + 10.0:
-					glb_spots.append([k, t])
-				continue
+			var sc := rng.randf_range(0.8, 1.45)
+			var t := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(x, terrain_h(x, z) - 0.1, z))
 			buckets[k].append(t)
 	for k in buckets:
 		_multi(k, buckets[k])
-	for g in glb_spots:
-		var ps = load("res://assets/models/decoration-%s.glb" % g[0])
-		if ps is PackedScene:
-			var n: Node3D = ps.instantiate()
-			n.transform = g[1].scaled_local(Vector3(2.2, 2.2, 2.2))
-			add_child(n)
-	# background mountains and clouds
+	_grass()
+	_trackside()
+	# background mountains
 	var mts := []
-	for k in 26:
-		var a := k / 26.0 * TAU + rng.randf() * 0.2
-		var r := radius + rng.randf_range(60, 140)
-		var h := rng.randf_range(35, 90)
-		var w := rng.randf_range(35, 70)
+	for k in 30:
+		var a := k / 30.0 * TAU + rng.randf() * 0.2
+		var r := radius + rng.randf_range(70, 160)
+		var h := rng.randf_range(40, 110)
+		var w := rng.randf_range(40, 80)
 		mts.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w)), center + Vector3(cos(a) * r, -1.5, sin(a) * r)))
 	_multi("mountain", mts, false)
-	if def["theme"] != "volcano":
-		var cl := []
-		for k in 18:
-			var a := rng.randf() * TAU
-			var r := rng.randf_range(radius * 0.6, radius + 160)
-			var sc := rng.randf_range(5, 11)
-			cl.append(Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc * 0.6, sc)), center + Vector3(cos(a) * r, rng.randf_range(45, 80), sin(a) * r)))
-		_multi("cloud", cl, false)
-	else:
-		# the volcano itself with a glowing crater
+	if def["theme"] == "volcano":
 		var vol := MeshInstance3D.new()
-		vol.mesh = _cyl(30, 140, 110, 24)
-		var vm := _mat("2e2422", 0.95)
-		vol.material_override = vm
+		vol.mesh = _cyl(30, 140, 110, 32)
+		vol.material_override = _mat("2e2422", 0.95)
 		vol.position = center + Vector3(radius + 80, 50, -radius * 0.3)
 		add_child(vol)
 		var cr := MeshInstance3D.new()
-		cr.mesh = _cyl(28, 28, 2, 24)
-		cr.material_override = _mat("ff5a10", 0.5, 4.0)
+		cr.mesh = _cyl(28, 28, 2, 32)
+		cr.material_override = _mat("ff5a10", 0.5, 6.0)
 		cr.position = vol.position + Vector3(0, 55, 0)
 		add_child(cr)
+		var smoke := CPUParticles3D.new()
+		smoke.amount = 40
+		smoke.lifetime = 14.0
+		var q := QuadMesh.new()
+		q.size = Vector2(40, 40)
+		var sm := StandardMaterial3D.new()
+		sm.albedo_texture = load("res://assets/sprites/smoke.png")
+		sm.albedo_color = Color(0.25, 0.2, 0.2, 0.7)
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.vertex_color_use_as_albedo = true
+		q.material = sm
+		smoke.mesh = q
+		smoke.direction = Vector3(0.3, 1, 0)
+		smoke.spread = 15.0
+		smoke.initial_velocity_min = 6.0
+		smoke.initial_velocity_max = 10.0
+		smoke.gravity = Vector3(1.5, 0.5, 0)
+		smoke.scale_amount_min = 0.8
+		smoke.scale_amount_max = 2.5
+		var gr := Gradient.new()
+		gr.set_color(0, Color(1, 0.6, 0.4, 0.8))
+		gr.set_color(1, Color(0.3, 0.3, 0.3, 0.0))
+		smoke.color_ramp = gr
+		smoke.position = cr.position + Vector3(0, 4, 0)
+		add_child(smoke)
+
+## dense grass tufts / flowers / snow lumps / embers close to the track
+func _grass() -> void:
+	var th: String = def["theme"]
+	var parts := []
+	var mats := []
+	match th:
+		"ice":
+			parts = [[_sph(0.5, 8, 4), _tr(Vector3(0, 0, 0), Vector3.ZERO, Vector3(1.4, 0.45, 1.0)), 0]]
+			mats = [_mat("ffffff", 0.5)]
+		"volcano":
+			parts = [[_sph(0.25, 6, 3), _tr(Vector3.ZERO, Vector3(0.4, 0.3, 0)), 0]]
+			var em := _mat("ff6a1a", 0.6, 3.0)
+			mats = [em]
+		_:
+			for k in 7:
+				parts.append([_cone(0.07, 0.7 + (k % 3) * 0.2, 4), Transform3D(Basis.from_euler(Vector3(cos(k * 2.3) * 0.35, 0, sin(k * 2.3) * 0.35)), Vector3(cos(k * 1.7) * 0.15, 0.35, sin(k * 1.7) * 0.15)), 0])
+			var gm := StandardMaterial3D.new()
+			gm.vertex_color_use_as_albedo = true
+			gm.roughness = 0.8
+			mats = [gm]
+	var mesh := merge(parts, mats)
+	var tf := []
+	var cols := []
+	var palette: Array = ["#5fbf3f", "#4aa83a", "#7ccf4f", "#3f9a35"] if th != "jungle" else ["#3f9a35", "#2f8a2c", "#5ab045", "#78c050"]
+	var flowers: Array = ["#ff5a7a", "#ffd23a", "#ffffff", "#c078ff"]
+	for i in range(0, N, 1):
+		for s in [-1.0, 1.0]:
+			if rng.randf() < 0.45:
+				continue
+			var d: float = s * rng.randf_range(half + 2.3, half + 16.0)
+			var x := px[i] + nx[i] * d + rng.randf_range(-0.5, 0.5)
+			var z := pz[i] + nz[i] * d + rng.randf_range(-0.5, 0.5)
+			if not off_track(x, z, half + 1.8):
+				continue
+			var y := terrain_h(x, z)
+			if y < -0.8:
+				continue
+			var sc := rng.randf_range(0.7, 1.4)
+			tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * sc), Vector3(x, y, z)))
+			if th in ["beach", "jungle"] and rng.randf() < 0.12:
+				cols.append(Color(flowers[rng.randi() % flowers.size()]))
+			else:
+				cols.append(Color(palette[rng.randi() % palette.size()]))
+	_multi("grass", tf, false, cols if th in ["beach", "jungle"] else [], mesh)
+
+## curve chevrons, tyre stacks, flag poles, torches and extra arches
+func _trackside() -> void:
+	var img := Image.create(64, 32, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.85, 0.12, 0.1))
+	for x in 64:
+		for y in 32:
+			var cx := float(x % 21)
+			var dy: float = abs(y - 15.5)
+			if abs(cx - (5.0 + dy * 0.55)) < 3.2:
+				img.set_pixel(x, y, Color(1, 0.95, 0.85))
+	var chev_tex := ImageTexture.create_from_image(img)
+	var cm := StandardMaterial3D.new()
+	cm.albedo_texture = chev_tex
+	cm.emission_enabled = true
+	cm.emission_texture = chev_tex
+	cm.emission_energy_multiplier = 0.25
+	cm.roughness = 0.5
+	var post_m := _mat("d8d8d8", 0.4, 0.0, 0.6)
+	var tyre_tf := []
+	var tyre_col := []
+	var last_sign := -100
+	for i in range(0, N, 3):
+		var a := heading_at((i + N - 14) % N)
+		var b := heading_at((i + 14) % N)
+		var c := wrapf(b - a, -PI, PI)
+		if abs(c) < 0.42:
+			continue
+		# outer side = the side farther from a point further along the curve
+		var ahead := (i + 26) % N
+		var sgn := 1.0
+		var pl := Vector2(px[i] + nx[i] * (half + 3.0), pz[i] + nz[i] * (half + 3.0))
+		var pr := Vector2(px[i] - nx[i] * (half + 3.0), pz[i] - nz[i] * (half + 3.0))
+		var pa := Vector2(px[ahead], pz[ahead])
+		if pr.distance_to(pa) > pl.distance_to(pa):
+			sgn = -1.0
+		# tyre stacks every ~3 m on the outside of curves
+		for h in 2:
+			var lat: float = sgn * (half + 2.35)
+			tyre_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(px[i] + nx[i] * lat, py[i] + 0.22 + h * 0.42, pz[i] + nz[i] * lat)))
+			tyre_col.append(Color(0.12, 0.12, 0.13) if (i / 3 + h) % 3 != 0 else (Color(0.9, 0.15, 0.1) if sgn > 0 else Color(0.95, 0.95, 0.95)))
+		if i - last_sign >= 15:
+			last_sign = i
+			var sign_n := Node3D.new()
+			var lat2: float = sgn * (half + 3.6)
+			sign_n.position = Vector3(px[i] + nx[i] * lat2, py[i], pz[i] + nz[i] * lat2)
+			sign_n.rotation.y = heading_at(i) + PI
+			add_child(sign_n)
+			var board := MeshInstance3D.new()
+			board.mesh = _box(2.4, 1.1, 0.1)
+			var bm: StandardMaterial3D = cm.duplicate()
+			if c > 0.0:
+				bm.uv1_scale = Vector3(-1, 1, 1)
+			board.material_override = bm
+			board.position = Vector3(0, 1.9, 0)
+			sign_n.add_child(board)
+			for s2 in [-0.9, 0.9]:
+				var post := MeshInstance3D.new()
+				post.mesh = _cyl(0.06, 0.06, 1.6, 6)
+				post.material_override = post_m
+				post.position = Vector3(s2, 0.8, 0)
+				sign_n.add_child(post)
+	var tyre := TorusMesh.new()
+	tyre.inner_radius = 0.22
+	tyre.outer_radius = 0.48
+	tyre.rings = 14
+	tyre.ring_segments = 8
+	var tm := StandardMaterial3D.new()
+	tm.vertex_color_use_as_albedo = true
+	tm.roughness = 0.75
+	tyre.material = tm
+	_multi("tyre", tyre_tf, true, tyre_col, tyre)
+	# flag poles with pennants along straights
+	var pole_tf := []
+	var flag_tf := []
+	var flag_col := []
+	var fcols := [Color.html("e5392b"), Color.html("ffcf3a"), Color.html("2f7de0"), Color.html("2f9e44"), Color.html("ff8a1f")]
+	for i in range(8, N, 22):
+		for s in [-1.0, 1.0]:
+			var lat: float = s * (half + 2.9)
+			var p := Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat)
+			pole_tf.append(Transform3D(Basis.IDENTITY, p + Vector3(0, 2.2, 0)))
+			var f := Transform3D(Basis(Vector3.UP, heading_at(i) + PI * 0.5), p + Vector3(0, 3.9, 0)).translated_local(Vector3(0, 0, 0.55))
+			flag_tf.append(f)
+			flag_col.append(fcols[(i / 22 + (1 if s > 0 else 0)) % fcols.size()])
+	var pole := _cyl(0.05, 0.07, 4.4, 6)
+	pole.material = _mat("e8e8e8", 0.35, 0.0, 0.7)
+	_multi("pole", pole_tf, true, [], pole)
+	var flag := PrismMesh.new()
+	flag.size = Vector3(0.04, 0.9, 1.2)
+	flag.left_to_right = 0.0
+	var fm := StandardMaterial3D.new()
+	fm.vertex_color_use_as_albedo = true
+	fm.roughness = 0.6
+	fm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	flag.material = fm
+	_multi("flag", flag_tf, true, flag_col, flag)
+	# glowing torches for jungle temples and the volcano
+	if def["theme"] in ["jungle", "volcano"]:
+		var tt := []
+		var ft := []
+		for i in range(12, N, 30):
+			for s in [-1.0, 1.0]:
+				var lat: float = s * (half + 2.4)
+				var p := Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat)
+				tt.append(Transform3D(Basis.IDENTITY, p + Vector3(0, 1.1, 0)))
+				ft.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.4, 1)), p + Vector3(0, 2.45, 0)))
+		var tor := _cyl(0.18, 0.1, 2.2, 8)
+		tor.material = _mat("4a3424", 0.8)
+		_multi("torch", tt, true, [], tor)
+		var fl := _sph(0.28, 10, 6)
+		fl.material = _mat("ff9a2a", 0.5, 6.0)
+		_multi("fire", ft, false, [], fl)
+	# two extra themed arches around the lap
+	var arch_cols: Array = {"beach": ["2f7de0", "ffcf3a"], "jungle": ["6e8f3a", "ffcf3a"], "volcano": ["ff5a10", "2a2a2a"], "ice": ["2f7de0", "ffffff"]}[def["theme"]]
+	_arch(int(N * 0.34), arch_cols[0], def["name"].to_upper())
+	_arch(int(N * 0.67), arch_cols[1], "RICU KART")
+
+func _arch(i: int, color: String, text: String) -> void:
+	var arch := Node3D.new()
+	arch.position = Vector3(px[i], py[i], pz[i])
+	arch.rotation.y = atan2(tx[i], tz[i])
+	add_child(arch)
+	var mat := _mat(color, 0.4, 0.0, 0.3)
+	var shape := TorusMesh.new()
+	shape.inner_radius = half + 1.6
+	shape.outer_radius = half + 2.4
+	shape.rings = 48
+	shape.ring_segments = 10
+	var mi := MeshInstance3D.new()
+	mi.mesh = shape
+	mi.material_override = mat
+	mi.rotation.x = PI / 2
+	mi.position.y = 0.0
+	mi.scale = Vector3(1, 1, 0.75)
+	arch.add_child(mi)
+	for f in [1.0, -1.0]:
+		var lb := Label3D.new()
+		lb.text = text
+		lb.font = Game.title_font
+		lb.font_size = 110
+		lb.outline_size = 22
+		lb.modulate = Color.WHITE
+		lb.outline_modulate = Color.html("2a1404")
+		lb.pixel_size = 0.01
+		lb.double_sided = false
+		lb.position = Vector3(0, (half + 2.0) * 0.75, 0.5 * f)
+		if f < 0:
+			lb.rotation.y = PI
+		arch.add_child(lb)
 
 func _start_arch() -> void:
 	var i := 0
@@ -719,6 +1042,7 @@ func _start_arch() -> void:
 		lb.modulate = Color.html("2a1404")
 		lb.outline_modulate = Color.html("ffcf3a")
 		lb.pixel_size = 0.01
+		lb.double_sided = false
 		lb.position = Vector3(0, 7.0, 0.22 * f)
 		if f < 0:
 			lb.rotation.y = PI

@@ -10,6 +10,7 @@ config/features=PackedStringArray("4.4", "Mobile")
 boot_splash/bg_color=Color(0.05, 0.17, 0.1, 1)
 boot_splash/show_image=false
 config/icon="res://icon.png"
+config/project_settings_override="user://override.cfg"
 
 [autoload]
 

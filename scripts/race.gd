@@ -23,6 +23,7 @@ var cam: Camera3D
 var cam_yaw := 0.0
 var cam_pos := Vector3.ZERO
 var cam_y := 0.0
+var cam_roll := 0.0
 var shake := 0.0
 var hud: Hud
 var touch: TouchControls
@@ -198,6 +199,7 @@ func _physics_process(dt: float) -> void:
 			Sfx.play("beep")
 		if count_t <= 0.0:
 			state = "race"
+			touch.calibrate()
 			hud.big("START!")
 			Sfx.play("go")
 			# turbo start: holding drift on GO
@@ -745,6 +747,8 @@ func _camera(dt: float) -> void:
 	cam.position = cam_pos + Vector3(randf_range(-sh, sh), randf_range(-sh, sh), 0)
 	var look := Vector3(player.px + sin(cam_yaw) * 4.0, cam_y + 1.2, player.pz + cos(cam_yaw) * 4.0)
 	cam.look_at(look, Vector3.UP)
+	cam_roll = lerp(cam_roll, -player.dr * 0.045 - player.steer_vis * 0.02, min(1.0, dt * 4.0))
+	cam.rotate_object_local(Vector3(0, 0, 1), cam_roll)
 	var fov: float = (78.0 if por else 68.0) + (10.0 if player.boost > 0.0 else 0.0) + max(0.0, player.s - Kart.BASE_TOP) * 0.25
 	cam.fov = lerp(cam.fov, fov, min(1.0, dt * 5.0))
 

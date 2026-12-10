@@ -27,7 +27,7 @@ var data := {
 	"ghost": {},         # track index -> PackedFloat32 as Array
 	"cups": {},          # cup index -> best place
 	"wins": 0,
-	"settings": {"music": true, "sfx": true, "quality": 1, "auto_gas": true},
+	"settings": {"music": true, "sfx": true, "quality": 1, "auto_gas": true, "steer_mode": "tilt", "tilt_invert": false, "tilt_sens": 1},
 }
 
 var title_font: FontVariation

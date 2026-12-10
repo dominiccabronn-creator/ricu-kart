@@ -22,6 +22,23 @@ var map_scale := 1.0
 var map_off := Vector2.ZERO
 var roll_i := 0
 var boost_bar: ProgressBar
+var speed_fx: ColorRect
+var speed_amt := 0.0
+
+const SPEED_SHADER := """
+shader_type canvas_item;
+uniform float amount = 0.0;
+uniform sampler2D noise : repeat_enable, filter_linear;
+void fragment() {
+	vec2 p = UV - 0.5;
+	p.x *= SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
+	float a = atan(p.y, p.x) / 6.28318 + 0.5;
+	float r = length(p);
+	float n = texture(noise, vec2(a * 4.0, TIME * 1.7 + r * 0.6)).r;
+	float l = smoothstep(0.62, 0.82, n) * smoothstep(0.22, 0.62, r);
+	COLOR = vec4(1.0, 0.97, 0.9, l * amount * 0.55);
+}
+"""
 
 func build() -> void:
 	root = Control.new()
@@ -29,6 +46,23 @@ func build() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 	move_child(root, 0)
+	speed_fx = ColorRect.new()
+	speed_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	speed_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = SPEED_SHADER
+	sm.shader = sh
+	var nt := NoiseTexture2D.new()
+	nt.width = 256
+	nt.height = 256
+	nt.seamless = true
+	var fn := FastNoiseLite.new()
+	fn.frequency = 0.04
+	nt.noise = fn
+	sm.set_shader_parameter("noise", nt)
+	speed_fx.material = sm
+	root.add_child(speed_fx)
 	var tl := VBoxContainer.new()
 	tl.position = Vector2(24, 14)
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -165,6 +199,9 @@ func refresh() -> void:
 	fruit_l.label_settings.font_color = Color.html("ffcf3a") if p.fruit >= 10 else Color.WHITE
 	if p.roll > 0.0:
 		roll_i += 1
+	speed_amt = lerp(speed_amt, 1.0 if p.boost > 0.0 else 0.0, 0.12)
+	speed_fx.material.set_shader_parameter("amount", speed_amt)
+	speed_fx.visible = speed_amt > 0.02
 	item_box.queue_redraw()
 	map.queue_redraw()
 

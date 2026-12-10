@@ -12,7 +12,11 @@ var t := 0.0
 var pending_mode := "race"
 var test := {}
 
+const OVERRIDE := "user://override.cfg"
+const GUARD := "user://boot_guard"
+
 func _ready() -> void:
+	_boot_guard()
 	_inputs()
 	get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	ui = CanvasLayer.new()
@@ -25,6 +29,10 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.trim_prefix("--").split("=")
 		test[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	if test.has("char"):
+		_set_bg_kart(int(test["char"]))
+	if test.has("closeup"):
+		screen.visible = false
 	if test.has("race"):
 		start_race(test.get("mode", "race"), int(test["race"]))
 		race.autopilot = test.has("auto")
@@ -47,6 +55,34 @@ func _run_test() -> void:
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png("%s_%d.png" % [test["shot"], i])
 	get_tree().quit()
+
+## If the previous launch with the Ultra (Forward+) renderer never got past startup, fall back.
+func _boot_guard() -> void:
+	if FileAccess.file_exists(OVERRIDE) and FileAccess.file_exists(GUARD):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(OVERRIDE))
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(GUARD))
+		Game.set_setting("quality", 2)
+		return
+	if FileAccess.file_exists(OVERRIDE):
+		var f := FileAccess.open(GUARD, FileAccess.WRITE)
+		f.store_string("1")
+		f.close()
+		get_tree().create_timer(12.0).timeout.connect(func(): DirAccess.remove_absolute(ProjectSettings.globalize_path(GUARD)))
+	elif int(Game.setting("quality")) >= 3 and RenderingServer.get_current_rendering_method() != "forward_plus":
+		_write_override(true)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
+		if FileAccess.file_exists(GUARD):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(GUARD))
+
+func _write_override(ultra: bool) -> void:
+	if ultra:
+		var f := FileAccess.open(OVERRIDE, FileAccess.WRITE)
+		f.store_string('[rendering]\nrenderer/rendering_method="forward_plus"\nrenderer/rendering_method.mobile="forward_plus"\n')
+		f.close()
+	elif FileAccess.file_exists(OVERRIDE):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(OVERRIDE))
 
 func _inputs() -> void:
 	var map := {
@@ -104,15 +140,20 @@ func _process(dt: float) -> void:
 		var p := Vector3(bg_kart.px, bg_kart.py, bg_kart.pz)
 		bg_kart.rotation.y = t * 0.5
 		var a := t * 0.12
-		bg_cam.position = p + Vector3(sin(a) * 7.5, 2.6, cos(a) * 7.5)
+		var dist := 7.5
+		if test.has("closeup"):
+			a = float(test["closeup"])
+			dist = 4.2
+			bg_kart.rotation.y = 0.0
+		bg_cam.position = p + Vector3(sin(a) * dist, 2.0 if test.has("closeup") else 2.6, cos(a) * dist)
 		bg_cam.look_at(p + Vector3(0, 0.9, 0), Vector3.UP)
 		bg_kart.model.head.rotation.y = sin(t) * 0.3
 
 func _apply_quality(tr: Track) -> void:
 	var q: int = Game.setting("quality")
 	var vp := get_viewport()
-	vp.scaling_3d_scale = [0.7, 0.85, 1.0][q]
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
+	vp.scaling_3d_scale = [0.7, 0.85, 1.0, 1.0][q]
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X][q]
 	if tr and tr.sun:
 		tr.sun.shadow_enabled = q > 0
 		tr.env.glow_enabled = q > 0
@@ -336,13 +377,47 @@ func show_settings() -> void:
 			upd.call()
 			Sfx.refresh_music())
 		v.add_child(b)
-	var qn := ["Grafică: Rapidă", "Grafică: Echilibrată", "Grafică: Maximă"]
+	var sm := UiKit.button("", Color.html("ff8a1f"), 26, 420)
+	var sm_upd := func(): sm.text = "Direcție: %s" % ("înclinare telefon" if Game.setting("steer_mode") == "tilt" else "joystick")
+	sm_upd.call()
+	sm.pressed.connect(func():
+		Game.set_setting("steer_mode", "joystick" if Game.setting("steer_mode") == "tilt" else "tilt")
+		sm_upd.call())
+	v.add_child(sm)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	var sens_n := ["mică", "medie", "mare"]
+	var sb := UiKit.button("", Color.html("ff8a1f"), 22, 205)
+	var sb_upd := func(): sb.text = "Sensibilitate: %s" % sens_n[int(Game.setting("tilt_sens"))]
+	sb_upd.call()
+	sb.pressed.connect(func():
+		Game.set_setting("tilt_sens", (int(Game.setting("tilt_sens")) + 1) % 3)
+		sb_upd.call())
+	row.add_child(sb)
+	var ib := UiKit.button("", Color.html("ff8a1f"), 22, 205)
+	var ib_upd := func(): ib.text = "Inversat: %s" % ("DA" if Game.setting("tilt_invert") else "NU")
+	ib_upd.call()
+	ib.pressed.connect(func():
+		Game.set_setting("tilt_invert", not Game.setting("tilt_invert"))
+		ib_upd.call())
+	row.add_child(ib)
+	var qn := ["Grafică: Rapidă", "Grafică: Echilibrată", "Grafică: Maximă", "Grafică: Ultra (S24 / telefoane puternice)"]
 	var qb := UiKit.button(qn[Game.setting("quality")], Color.html("8e44c4"), 26, 420)
+	var note := UiKit.label("", 20, Color.html("ffcf3a"), 6, false)
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	qb.pressed.connect(func():
-		Game.set_setting("quality", (int(Game.setting("quality")) + 1) % 3)
-		qb.text = qn[Game.setting("quality")]
+		var nq := (int(Game.setting("quality")) + 1) % 4
+		Game.set_setting("quality", nq)
+		qb.text = qn[nq]
+		var want_fp := nq == 3
+		_write_override(want_fp)
+		var is_fp := RenderingServer.get_current_rendering_method() == "forward_plus"
+		note.text = "Repornește jocul ca să se aplice." if want_fp != is_fp else ""
 		_apply_quality(bg_track if bg else null))
 	v.add_child(qb)
+	v.add_child(note)
 	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
 	back.pressed.connect(show_title)
 	v.add_child(back)

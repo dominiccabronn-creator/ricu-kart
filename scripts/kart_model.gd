@@ -26,7 +26,30 @@ void fragment() {
 }
 """
 
-static func m(c: Color, rough := 0.5, metal := 0.0, clear := false) -> StandardMaterial3D:
+const PAINT_SHADER := """
+shader_type spatial;
+uniform vec4 base : source_color;
+uniform vec4 stripe : source_color;
+uniform vec4 accent : source_color;
+varying vec3 lp;
+void vertex() { lp = VERTEX; }
+void fragment() {
+	float ax = abs(lp.x);
+	float st = step(0.05, ax) * step(ax, 0.13) * step(0.5, lp.y);
+	float low = smoothstep(0.31, 0.29, lp.y);
+	vec3 c = mix(base.rgb, stripe.rgb, st);
+	c = mix(c, accent.rgb, low * 0.85);
+	ALBEDO = c;
+	METALLIC = 0.4;
+	ROUGHNESS = 0.2;
+	CLEARCOAT = 1.0;
+	CLEARCOAT_ROUGHNESS = 0.04;
+	RIM = 0.3;
+	RIM_TINT = 0.6;
+}
+"""
+
+static func m(c: Color, rough := 0.5, metal := 0.0, clear := false, rim := 0.0) -> StandardMaterial3D:
 	var mt := StandardMaterial3D.new()
 	mt.albedo_color = c
 	mt.roughness = rough
@@ -35,7 +58,64 @@ static func m(c: Color, rough := 0.5, metal := 0.0, clear := false) -> StandardM
 		mt.clearcoat_enabled = true
 		mt.clearcoat = 1.0
 		mt.clearcoat_roughness = 0.08
+	if rim > 0.0:
+		mt.rim_enabled = true
+		mt.rim = rim
+		mt.rim_tint = 0.7
 	return mt
+
+static func paint_mat(base: Color) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = PAINT_SHADER
+	var mt := ShaderMaterial.new()
+	mt.shader = sh
+	mt.set_shader_parameter("base", base)
+	mt.set_shader_parameter("stripe", Color(0.97, 0.97, 0.97) if base.get_luminance() < 0.75 else Color(0.15, 0.15, 0.2))
+	mt.set_shader_parameter("accent", base.darkened(0.55))
+	return mt
+
+## Smooth body shell lofted through rounded-rectangle sections [z, half_width, y_bottom, y_top].
+static func loft(sections: Array, ring := 18, power := 2.6) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := []
+	for sec in sections:
+		var pts := []
+		var cy: float = (sec[2] + sec[3]) * 0.5
+		var hy: float = (sec[3] - sec[2]) * 0.5
+		for k in ring:
+			var a := k * TAU / ring
+			var ca := cos(a)
+			var sa := sin(a)
+			var x: float = sign(ca) * pow(abs(ca), 2.0 / power) * sec[1]
+			var y: float = cy + sign(sa) * pow(abs(sa), 2.0 / power) * hy
+			pts.append(Vector3(x, y, sec[0]))
+		rings.append(pts)
+	for r in rings.size() - 1:
+		for k in ring:
+			var a: Vector3 = rings[r][k]
+			var b: Vector3 = rings[r][(k + 1) % ring]
+			var c: Vector3 = rings[r + 1][k]
+			var d: Vector3 = rings[r + 1][(k + 1) % ring]
+			for v in [a, c, b, b, c, d]:
+				st.add_vertex(v)
+	for e in [0, rings.size() - 1]:
+		var ctr := Vector3.ZERO
+		for p in rings[e]:
+			ctr += p
+		ctr /= ring
+		for k in ring:
+			var a: Vector3 = rings[e][k]
+			var b: Vector3 = rings[e][(k + 1) % ring]
+			if e == 0:
+				for v in [ctr, a, b]:
+					st.add_vertex(v)
+			else:
+				for v in [ctr, b, a]:
+					st.add_vertex(v)
+	st.index()
+	st.generate_normals()
+	return st.commit()
 
 static func emissive(c: Color, e := 3.0) -> StandardMaterial3D:
 	var mt := StandardMaterial3D.new()
@@ -92,73 +172,113 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	body = Node3D.new()
 	add_child(body)
 	var kc := Color.html(ch["kart"])
-	paint = m(kc, 0.25, 0.35, true)
-	var dark := m(Color(0.12, 0.12, 0.14), 0.55, 0.2)
-	var chrome := m(Color(0.85, 0.87, 0.9), 0.15, 1.0)
-	var rubber := m(Color(0.07, 0.07, 0.08), 0.9)
-	var gold := m(Color(1.0, 0.78, 0.25), 0.25, 1.0)
-	var seat := m(Color(0.18, 0.16, 0.16), 0.6)
+	var dark := m(Color(0.1, 0.1, 0.12), 0.45, 0.3)
+	var carbon := m(Color(0.06, 0.06, 0.07), 0.3, 0.5, true)
+	var chrome := m(Color(0.9, 0.92, 0.95), 0.08, 1.0)
+	var rubber := m(Color(0.06, 0.06, 0.065), 0.85)
+	var gold := m(Color(1.0, 0.78, 0.25), 0.18, 1.0)
+	var seat := m(Color(0.16, 0.14, 0.14), 0.55)
+	var paint_m: Material = paint_mat(kc)
+	var trim := m(kc.darkened(0.25), 0.25, 0.4, true, 0.3)
 	if ghost:
-		for mt in [paint, dark, chrome, rubber, gold, seat]:
-			mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			mt.albedo_color = Color(0.5, 0.9, 1.0, 0.35)
-			mt.emission_enabled = true
-			mt.emission = Color(0.2, 0.6, 1.0)
-	# chassis
-	part(box(1.3, 0.12, 2.15), dark, Vector3(0, 0.3, 0))
+		var gm := m(Color(0.5, 0.9, 1.0, 0.35), 0.3)
+		gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		gm.emission_enabled = true
+		gm.emission = Color(0.2, 0.6, 1.0)
+		paint_m = gm
+		dark = gm; carbon = gm; chrome = gm; rubber = gm; gold = gm; seat = gm; trim = gm
+	paint = trim
+	# monocoque shell
+	var shell := loft([[-1.2, 0.46, 0.3, 0.6], [-0.85, 0.6, 0.24, 0.66], [-0.3, 0.66, 0.22, 0.58], [0.25, 0.62, 0.22, 0.6], [0.75, 0.5, 0.24, 0.6], [1.2, 0.34, 0.26, 0.52], [1.5, 0.2, 0.29, 0.44], [1.62, 0.08, 0.33, 0.38]])
+	part(shell, paint_m, Vector3.ZERO)
+	part(box(1.36, 0.08, 2.2), carbon, Vector3(0, 0.22, 0.05))
+	# side pods with air intakes
 	for s in [-1.0, 1.0]:
-		part(cap(0.23, 1.7), paint, Vector3(s * 0.56, 0.47, -0.05), Vector3(PI / 2, 0, 0))
-	part(sph(0.5, 18, 10), paint, Vector3(0, 0.46, 0.92), Vector3.ZERO, Vector3(0.95, 0.42, 1.3))
-	part(box(1.65, 0.07, 0.34), paint, Vector3(0, 0.3, 1.42))
+		var pod := loft([[-0.75, 0.16, 0.24, 0.5], [-0.3, 0.2, 0.22, 0.54], [0.3, 0.2, 0.22, 0.52], [0.7, 0.12, 0.25, 0.44]], 14)
+		part(pod, paint_m, Vector3(s * 0.62, 0.0, -0.1))
+		part(box(0.05, 0.14, 0.32), carbon, Vector3(s * 0.8, 0.38, 0.45))
+		var side := Label3D.new()
+		side.text = str(number)
+		side.font = Game.title_font
+		side.font_size = 48
+		side.outline_size = 10
+		side.pixel_size = 0.006
+		side.position = Vector3(s * 0.83, 0.4, -0.15)
+		side.rotation.y = s * PI / 2
+		side.outline_modulate = Color(0.1, 0.1, 0.1)
+		if not ghost:
+			body.add_child(side)
+	# front wing + bumper + headlights
+	part(box(1.7, 0.06, 0.36), trim, Vector3(0, 0.27, 1.5), Vector3(-0.06, 0, 0))
 	for s in [-1.0, 1.0]:
-		part(box(0.07, 0.26, 0.4), dark, Vector3(s * 0.82, 0.38, 1.42))
-	part(cyl(0.08, 0.08, 1.45, 10), chrome, Vector3(0, 0.3, 1.62), Vector3(0, 0, PI / 2))
+		part(box(0.06, 0.26, 0.42), carbon, Vector3(s * 0.86, 0.35, 1.5))
+		part(sph(0.07, 10, 6), emissive(Color(1.0, 0.95, 0.8), 2.5), Vector3(s * 0.22, 0.43, 1.42), Vector3.ZERO, Vector3(1, 0.7, 0.5), null, false)
+	part(cyl(0.07, 0.07, 1.5, 12), chrome, Vector3(0, 0.25, 1.72), Vector3(0, 0, PI / 2))
 	var num := Label3D.new()
 	num.text = str(number)
 	num.font = Game.title_font
 	num.font_size = 64
 	num.outline_size = 12
 	num.pixel_size = 0.006
-	num.position = Vector3(0, 0.67, 1.05)
-	num.rotation = Vector3(-1.05, 0, 0)
-	num.modulate = Color.WHITE
+	num.position = Vector3(0, 0.62, 0.95)
+	num.rotation = Vector3(-1.2, 0, 0)
 	num.outline_modulate = Color(0.1, 0.1, 0.1)
 	if not ghost:
 		body.add_child(num)
-	# seat, steering, engine
-	part(box(0.72, 0.55, 0.3), seat, Vector3(0, 0.68, -0.5), Vector3(-0.25, 0, 0))
-	part(box(0.72, 0.12, 0.5), seat, Vector3(0, 0.45, -0.32))
+	# axles / suspension arms
+	for z in [0.82, -0.8]:
+		part(cyl(0.04, 0.04, 1.6, 8), chrome, Vector3(0, 0.34, z), Vector3(0, 0, PI / 2))
+	# cockpit
+	part(box(0.7, 0.6, 0.18), seat, Vector3(0, 0.75, -0.55), Vector3(-0.28, 0, 0))
+	part(box(0.7, 0.12, 0.5), seat, Vector3(0, 0.5, -0.32))
 	var sw := TorusMesh.new()
 	sw.inner_radius = 0.12
 	sw.outer_radius = 0.17
-	part(sw, dark, Vector3(0, 0.88, 0.32), Vector3(-0.9, 0, 0))
-	part(cyl(0.025, 0.025, 0.4, 6), dark, Vector3(0, 0.72, 0.45), Vector3(-0.9, 0, 0))
-	part(box(0.78, 0.45, 0.55), chrome, Vector3(0, 0.62, -0.98))
-	part(cyl(0.16, 0.2, 0.25, 12), dark, Vector3(0, 0.95, -0.95))
+	sw.rings = 16
+	part(sw, dark, Vector3(0, 0.86, 0.32), Vector3(-0.9, 0, 0))
+	part(cyl(0.025, 0.025, 0.4, 6), chrome, Vector3(0, 0.7, 0.45), Vector3(-0.9, 0, 0))
+	# engine bay
+	part(box(0.74, 0.36, 0.5), carbon, Vector3(0, 0.6, -1.0))
+	for k in 4:
+		part(cyl(0.07, 0.07, 0.38, 10), chrome, Vector3(-0.21 + k * 0.14, 0.82, -1.0), Vector3(0.3, 0, 0))
+	part(cyl(0.15, 0.19, 0.22, 14), chrome, Vector3(0, 0.88, -0.78))
 	for s in [-1.0, 1.0]:
-		part(cyl(0.07, 0.09, 0.6, 10), chrome, Vector3(s * 0.26, 0.68, -1.35), Vector3(PI / 2, 0, 0))
-		var fl := part(cyl(0.001, 0.13, 0.7, 10), emissive(Color(1.0, 0.55, 0.1), 5.0), Vector3(s * 0.26, 0.68, -1.85), Vector3(-PI / 2, 0, 0), Vector3.ONE, null, false)
+		part(cyl(0.08, 0.1, 0.62, 12), chrome, Vector3(s * 0.27, 0.66, -1.38), Vector3(PI / 2 - 0.12, 0, 0))
+		var fl := part(cyl(0.001, 0.14, 0.75, 10), emissive(Color(1.0, 0.55, 0.1), 6.0), Vector3(s * 0.27, 0.72, -1.88), Vector3(-PI / 2 - 0.12, 0, 0), Vector3.ONE, null, false)
 		fl.visible = false
 		flames.append(fl)
-	# spoiler
-	part(box(1.6, 0.07, 0.42), paint, Vector3(0, 1.2, -1.18), Vector3(0.12, 0, 0))
+		var core := MeshInstance3D.new()
+		core.mesh = cyl(0.001, 0.07, 0.45, 8)
+		core.material_override = emissive(Color(1.0, 0.95, 0.6), 8.0)
+		core.position = Vector3(0, -0.05, 0)
+		fl.add_child(core)
+	# rear wing
+	part(box(1.62, 0.07, 0.44), trim, Vector3(0, 1.22, -1.2), Vector3(0.14, 0, 0))
+	part(box(1.4, 0.05, 0.2), carbon, Vector3(0, 1.08, -1.32), Vector3(0.3, 0, 0))
 	for s in [-1.0, 1.0]:
-		part(box(0.06, 0.38, 0.5), dark, Vector3(s * 0.8, 1.1, -1.18))
-		part(box(0.07, 0.4, 0.07), dark, Vector3(s * 0.35, 0.98, -1.1))
-	part(cyl(0.07, 0.07, 1.35, 10), chrome, Vector3(0, 0.32, -1.3), Vector3(0, 0, PI / 2))
-	# wheels
+		part(box(0.05, 0.42, 0.56), paint_m, Vector3(s * 0.82, 1.12, -1.2))
+		part(box(0.07, 0.42, 0.07), carbon, Vector3(s * 0.32, 0.98, -1.12))
+	part(cyl(0.07, 0.07, 1.4, 12), chrome, Vector3(0, 0.3, -1.36), Vector3(0, 0, PI / 2))
+	# wheels: rounded tyres, rims with spokes and hub caps
 	for w in [[-1.0, 0.82, true], [1.0, 0.82, true], [-1.0, -0.8, false], [1.0, -0.8, false]]:
 		var piv := Node3D.new()
 		var front: bool = w[2]
-		var r := 0.33 if front else 0.39
-		piv.position = Vector3(w[0] * (0.8 if front else 0.83), r, w[1])
+		var r := 0.34 if front else 0.4
+		var wd := 0.3 if front else 0.4
+		piv.position = Vector3(w[0] * (0.82 if front else 0.86), r, w[1])
 		body.add_child(piv)
 		var spin := Node3D.new()
 		piv.add_child(spin)
-		part(cyl(r, r, 0.3 if front else 0.38, 20), rubber, Vector3.ZERO, Vector3(0, 0, PI / 2), Vector3.ONE, spin)
-		part(cyl(r * 0.6, r * 0.6, 0.32 if front else 0.4, 12), gold, Vector3.ZERO, Vector3(0, 0, PI / 2), Vector3.ONE, spin)
-		for k in 3:
-			part(box(0.33 if front else 0.41, 0.05, r * 1.2), dark, Vector3.ZERO, Vector3(k * PI / 3, 0, 0), Vector3.ONE, spin, false)
+		var tyre := TorusMesh.new()
+		tyre.inner_radius = r * 0.5
+		tyre.outer_radius = r
+		tyre.rings = 28
+		tyre.ring_segments = 12
+		part(tyre, rubber, Vector3.ZERO, Vector3(0, 0, PI / 2), Vector3(1.0, wd / (r * 0.5), 1.0), spin)
+		part(cyl(r * 0.56, r * 0.56, wd * 0.9, 20), gold, Vector3.ZERO, Vector3(0, 0, PI / 2), Vector3.ONE, spin)
+		for k in 5:
+			part(box(wd * 0.95, 0.05, r * 1.0), chrome, Vector3.ZERO, Vector3(k * TAU / 5.0, 0, 0), Vector3.ONE, spin, false)
+		part(sph(r * 0.2, 10, 6), chrome, Vector3(w[0] * wd * 0.48, 0, 0), Vector3.ZERO, Vector3(0.5, 1, 1), spin, false)
 		all_wheels.append(spin)
 		if front:
 			front_wheels.append(piv)
@@ -180,59 +300,100 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 
 func _driver(ch: Dictionary) -> void:
 	var d := Node3D.new()
-	d.position = Vector3(0, 0.6, -0.3)
+	d.position = Vector3(0, 0.62, -0.32)
 	body.add_child(d)
-	var suit := m(Color.html(ch["kart"]).darkened(0.15), 0.6)
-	var hm := m(Color.html(ch["head"]), 0.65)
-	var white := m(Color(0.98, 0.98, 0.98), 0.15)
-	var black := m(Color(0.03, 0.03, 0.03), 0.1)
+	var suit := m(Color.html(ch["kart"]).lightened(0.05), 0.55, 0.0, false, 0.25)
+	var suit2 := m(Color(0.96, 0.96, 0.96), 0.5, 0.0, false, 0.2)
+	var hm := m(Color.html(ch["head"]), 0.7, 0.0, false, 0.45)
+	var snout := m(Color.html(ch["snout"]), 0.7, 0.0, false, 0.4)
+	var white := m(Color(0.98, 0.98, 0.98), 0.08)
+	var black := m(Color(0.02, 0.02, 0.02), 0.05)
+	var glove := m(Color(0.95, 0.95, 0.95), 0.6)
 	if ghost:
-		for mt in [suit, hm, white, black]:
+		for mt in [suit, suit2, hm, snout, white, black, glove]:
 			mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mt.albedo_color = Color(0.5, 0.9, 1.0, 0.35)
-	part(cap(0.3, 0.85), suit, Vector3(0, 0.3, 0), Vector3(0.15, 0, 0), Vector3.ONE, d)
+	# racing suit torso with white collar and chest stripe
+	part(cap(0.3, 0.8), suit, Vector3(0, 0.3, 0), Vector3(0.18, 0, 0), Vector3.ONE, d)
+	part(box(0.14, 0.5, 0.04), suit2, Vector3(0, 0.32, 0.29), Vector3(0.18, 0, 0), Vector3.ONE, d)
+	var collar := TorusMesh.new()
+	collar.inner_radius = 0.14
+	collar.outer_radius = 0.22
+	part(collar, suit2, Vector3(0, 0.66, 0.03), Vector3.ZERO, Vector3(1, 0.6, 1), d)
 	for s in [-1.0, 1.0]:
-		part(cap(0.09, 0.6), suit, Vector3(s * 0.25, 0.32, 0.32), Vector3(1.2, 0, s * -0.3), Vector3.ONE, d)
-		part(sph(0.09), hm, Vector3(s * 0.15, 0.25, 0.6), Vector3.ZERO, Vector3.ONE, d)
+		part(cap(0.1, 0.55), suit, Vector3(s * 0.27, 0.38, 0.3), Vector3(1.25, 0, s * -0.35), Vector3.ONE, d)
+		part(sph(0.1), glove, Vector3(s * 0.15, 0.25, 0.62), Vector3.ZERO, Vector3.ONE, d)
 	head = Node3D.new()
-	head.position = Vector3(0, 0.92, 0.05)
+	head.position = Vector3(0, 1.0, 0.05)
+	head.scale = Vector3.ONE * 1.22
 	d.add_child(head)
-	part(sph(0.34, 20, 12), hm, Vector3.ZERO, Vector3.ZERO, Vector3(1, 0.95, 1), head)
+	part(sph(0.34, 24, 16), hm, Vector3.ZERO, Vector3.ZERO, Vector3(1, 0.95, 1), head)
 	var ears: String = ch["ears"]
 	if ch.has("mask"):
 		for s in [-1.0, 1.0]:
-			part(sph(0.17), m(Color.html(ch["mask"]), 0.6), Vector3(s * 0.13, 0.05, 0.21), Vector3.ZERO, Vector3(1.1, 0.62, 0.6), head)
+			part(sph(0.17), m(Color.html(ch["mask"]), 0.6), Vector3(s * 0.13, 0.05, 0.21), Vector3.ZERO, Vector3(1.15, 0.62, 0.6), head)
 	if ears == "frog":
 		for s in [-1.0, 1.0]:
-			part(sph(0.13), hm, Vector3(s * 0.16, 0.25, 0.12), Vector3.ZERO, Vector3.ONE, head)
-			part(sph(0.08), white, Vector3(s * 0.16, 0.29, 0.21), Vector3.ZERO, Vector3.ONE, head)
-			part(sph(0.04), black, Vector3(s * 0.16, 0.3, 0.28), Vector3.ZERO, Vector3.ONE, head)
-		part(sph(0.22), m(Color.html(ch["snout"]), 0.6), Vector3(0, -0.12, 0.17), Vector3.ZERO, Vector3(1.3, 0.5, 0.9), head)
-		var mouth := part(box(0.3, 0.02, 0.02), black, Vector3(0, -0.12, 0.36), Vector3.ZERO, Vector3.ONE, head)
-		mouth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			part(sph(0.14), hm, Vector3(s * 0.16, 0.26, 0.1), Vector3.ZERO, Vector3.ONE, head)
+			part(sph(0.09), white, Vector3(s * 0.16, 0.3, 0.2), Vector3.ZERO, Vector3.ONE, head)
+			part(sph(0.045), black, Vector3(s * 0.15, 0.31, 0.28), Vector3.ZERO, Vector3.ONE, head)
+			part(sph(0.015), emissive(Color.WHITE, 2.0), Vector3(s * 0.14 + 0.02, 0.33, 0.315), Vector3.ZERO, Vector3.ONE, head, false)
+		part(sph(0.22), snout, Vector3(0, -0.12, 0.17), Vector3.ZERO, Vector3(1.3, 0.5, 0.9), head)
+		part(box(0.3, 0.025, 0.02), black, Vector3(0, -0.11, 0.37), Vector3(0, 0, 0.0), Vector3.ONE, head, false)
 	else:
 		for s in [-1.0, 1.0]:
-			part(sph(0.075), white, Vector3(s * 0.11, 0.07, 0.28), Vector3.ZERO, Vector3(1, 1.15, 1), head)
-			part(sph(0.04), black, Vector3(s * 0.11, 0.07, 0.345), Vector3.ZERO, Vector3.ONE, head)
-			part(sph(0.012), emissive(Color.WHITE, 2.0), Vector3(s * 0.1 + 0.015, 0.09, 0.38), Vector3.ZERO, Vector3.ONE, head, false)
+			part(sph(0.085), white, Vector3(s * 0.115, 0.07, 0.27), Vector3.ZERO, Vector3(1, 1.2, 0.9), head)
+			part(sph(0.045), black, Vector3(s * 0.11, 0.07, 0.34), Vector3.ZERO, Vector3(1, 1.15, 1), head)
+			part(sph(0.014), emissive(Color.WHITE, 2.0), Vector3(s * 0.1 + 0.02, 0.1, 0.38), Vector3.ZERO, Vector3.ONE, head, false)
+			# determined eyebrows
+			part(box(0.12, 0.025, 0.03), m(Color.html(ch.get("mask", "2a1a10")).darkened(0.2), 0.6), Vector3(s * 0.12, 0.18, 0.3), Vector3(0, 0, s * 0.3), Vector3.ONE, head, false)
 		if ch.has("beak"):
-			part(sph(0.25), m(Color.html(ch["snout"]), 0.6), Vector3(0, -0.06, 0.12), Vector3.ZERO, Vector3(1, 1, 0.8), head)
-			part(cyl(0.001, 0.08, 0.24, 8), m(Color.html(ch["beak"]), 0.4), Vector3(0, -0.04, 0.4), Vector3(PI / 2, 0, 0), Vector3.ONE, head)
+			part(sph(0.26), snout, Vector3(0, -0.06, 0.12), Vector3.ZERO, Vector3(1, 1, 0.8), head)
+			part(cyl(0.001, 0.08, 0.24, 10), m(Color.html(ch["beak"]), 0.35), Vector3(0, -0.04, 0.42), Vector3(PI / 2, 0, 0), Vector3.ONE, head)
 		else:
-			part(sph(0.14), m(Color.html(ch["snout"]), 0.6), Vector3(0, -0.08, 0.26), Vector3.ZERO, Vector3(1.1, 0.8, 1), head)
-			part(sph(0.05), black, Vector3(0, -0.04, 0.38), Vector3.ZERO, Vector3.ONE, head)
+			part(sph(0.15), snout, Vector3(0, -0.09, 0.25), Vector3.ZERO, Vector3(1.15, 0.8, 1), head)
+			part(sph(0.055), black, Vector3(0, -0.04, 0.38), Vector3.ZERO, Vector3(1.2, 0.85, 1), head)
+			part(box(0.12, 0.022, 0.02), black, Vector3(0, -0.16, 0.37), Vector3(0, 0, 0), Vector3.ONE, head, false)
 		if ears == "pointy":
 			for s in [-1.0, 1.0]:
-				part(cyl(0.001, 0.12, 0.26, 10), hm, Vector3(s * 0.2, 0.3, -0.02), Vector3(0, 0, -s * 0.35), Vector3.ONE, head)
+				part(cyl(0.001, 0.12, 0.28, 12), hm, Vector3(s * 0.2, 0.31, -0.02), Vector3(0, 0, -s * 0.35), Vector3.ONE, head)
 				if ch.has("ear_in"):
-					part(cyl(0.001, 0.06, 0.14, 8), m(Color.html(ch["ear_in"]), 0.6), Vector3(s * 0.2, 0.3, 0.04), Vector3(0, 0, -s * 0.35), Vector3.ONE, head, false)
+					part(cyl(0.001, 0.06, 0.15, 8), m(Color.html(ch["ear_in"]), 0.6), Vector3(s * 0.2, 0.3, 0.04), Vector3(0, 0, -s * 0.35), Vector3.ONE, head, false)
 		elif ears == "round":
 			for s in [-1.0, 1.0]:
-				part(sph(0.11), hm, Vector3(s * 0.23, 0.25, 0), Vector3.ZERO, Vector3(1, 1, 0.6), head)
+				part(sph(0.115), hm, Vector3(s * 0.23, 0.25, 0), Vector3.ZERO, Vector3(1, 1, 0.6), head)
+				part(sph(0.06), snout, Vector3(s * 0.23, 0.25, 0.04), Vector3.ZERO, Vector3(1, 1, 0.4), head, false)
 	if ch["name"] == "Ricu":
-		# striped tail peeking out behind the seat
+		# aviator goggles pushed up on the forehead
+		var strap := TorusMesh.new()
+		strap.inner_radius = 0.33
+		strap.outer_radius = 0.36
+		part(strap, m(Color(0.35, 0.22, 0.12), 0.6), Vector3(0, 0.17, 0), Vector3(-0.35, 0, 0), Vector3(1, 1, 1.02), head, false)
+		for s in [-1.0, 1.0]:
+			part(cyl(0.08, 0.08, 0.06, 16), m(Color(0.75, 0.6, 0.3), 0.2, 1.0), Vector3(s * 0.11, 0.25, 0.27), Vector3(1.1, 0, 0), Vector3.ONE, head, false)
+			var lens := part(cyl(0.065, 0.065, 0.065, 16), m(Color(1.0, 0.65, 0.2), 0.05, 0.2), Vector3(s * 0.11, 0.255, 0.275), Vector3(1.1, 0, 0), Vector3.ONE, head, false)
+			lens.material_override.emission_enabled = true
+			lens.material_override.emission = Color(1.0, 0.5, 0.1)
+			lens.material_override.emission_energy_multiplier = 0.4
 		for k in 4:
-			part(sph(0.12 - k * 0.012), m(Color.html("30323b") if k % 2 else Color.html("8d8f9c"), 0.65), Vector3(0.25, 0.25 + k * 0.08, -0.35 - k * 0.1), Vector3.ZERO, Vector3.ONE, d)
+			part(sph(0.12 - k * 0.012), m(Color.html("30323b") if k % 2 else Color.html("8d8f9c"), 0.7, 0.0, false, 0.4), Vector3(0.28, 0.2 + k * 0.08, -0.38 - k * 0.1), Vector3.ZERO, Vector3.ONE, d)
+	elif ch["name"] == "Vulpița":
+		var scarf := TorusMesh.new()
+		scarf.inner_radius = 0.16
+		scarf.outer_radius = 0.24
+		part(scarf, m(Color(1.0, 0.85, 0.2), 0.6), Vector3(0, 0.7, 0.02), Vector3.ZERO, Vector3(1, 0.7, 1), d)
+		part(box(0.12, 0.04, 0.5), m(Color(1.0, 0.85, 0.2), 0.6), Vector3(0.12, 0.68, -0.3), Vector3(0.4, 0.3, 0), Vector3.ONE, d)
+	elif ch["name"] == "Ursu":
+		part(sph(0.36, 20, 10), m(Color(0.2, 0.55, 0.25), 0.5), Vector3(0, 0.2, -0.02), Vector3(0, 0, 0), Vector3(1.02, 0.55, 1.02), head)
+		part(box(0.34, 0.04, 0.26), m(Color(0.2, 0.55, 0.25), 0.5), Vector3(0, 0.2, 0.36), Vector3(-0.15, 0, 0), Vector3.ONE, head)
+	elif ch["name"] == "Pisi":
+		var bow := m(Color(1.0, 0.3, 0.55), 0.4)
+		for s in [-1.0, 1.0]:
+			part(sph(0.07), bow, Vector3(0.14 + s * 0.08, 0.3, 0.1), Vector3.ZERO, Vector3(1, 0.7, 0.5), head)
+	elif ch["name"] == "Pingo":
+		var hat := m(Color(0.9, 0.15, 0.2), 0.6)
+		part(cyl(0.001, 0.22, 0.32, 16), hat, Vector3(0, 0.42, -0.03), Vector3(-0.2, 0, 0), Vector3.ONE, head)
+		part(sph(0.07), m(Color.WHITE, 0.8), Vector3(0, 0.6, -0.08), Vector3.ZERO, Vector3.ONE, head)
 
 func _effects() -> void:
 	spark_mat = emissive(Color(1, 0.95, 0.7), 4.0)
