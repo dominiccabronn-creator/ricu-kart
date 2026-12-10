@@ -227,28 +227,32 @@ uniform vec4 c1 : source_color;
 uniform vec4 c2 : source_color;
 uniform vec4 c3 : source_color;
 uniform float rough = 0.85;
+uniform float paint = 0.55;
 uniform vec4 lamp_col : source_color = vec4(1.0, 0.72, 0.38, 1.0);
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
 uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 void fragment() {
 	vec2 tuv = vec2(UV.x * 2.0, UV.y * 1.25);
-	vec3 t = texture(rtex, tuv).rgb;
+	vec3 t = texture(rtex, tuv, 0.8).rgb;
 	float n = texture(ntex, vec2(UV.x * 1.5, UV.y * 0.35)).r;
-	vec3 col = t * mix(vec3(1.0), c1.rgb * 1.7, 0.5) * (0.82 + n * 0.36);
-	col = mix(col, c3.rgb * t * 1.6, smoothstep(0.6, 0.85, n) * 0.35);
-	float lane = exp(-pow((UV.x - 0.36) * 10.0, 2.0)) + exp(-pow((UV.x - 0.64) * 10.0, 2.0));
-	col *= 1.0 - lane * 0.16;
-	float e = smoothstep(0.0, 0.05, UV.x) * smoothstep(1.0, 0.95, UV.x);
-	col *= mix(0.7, 1.0, e);
+	float lum = dot(t, vec3(0.3, 0.59, 0.11));
+	vec3 painted = c1.rgb * (0.5 + lum * 1.05);
+	vec3 col = mix(t * mix(vec3(1.0), c1.rgb * 1.7, 0.5), painted, paint);
+	col *= 0.86 + n * 0.28;
+	col = mix(col, c3.rgb * (0.6 + lum), smoothstep(0.62, 0.86, n) * 0.35);
+	float worn = exp(-pow((UV.x - 0.5) * 2.6, 2.0));
+	col = mix(col, col * 1.12 + c3.rgb * 0.04, worn * paint);
+	float e = smoothstep(0.0, 0.09, UV.x) * smoothstep(1.0, 0.91, UV.x);
+	col *= mix(0.62, 1.0, e);
 	float tun = COLOR.r;
 	float pool = pow(0.5 + 0.5 * cos(UV.y * 6.28318 * 1.25), 5.0);
 	col *= mix(1.0, 0.6 + 0.9 * pool, tun);
 	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col;
 	ALBEDO = col;
-	ROUGHNESS = rough - lane * 0.1;
+	ROUGHNESS = rough;
 	NORMAL_MAP = texture(rnrm, tuv).rgb;
-	NORMAL_MAP_DEPTH = 1.2;
+	NORMAL_MAP_DEPTH = 1.0;
 }
 """
 
@@ -278,8 +282,9 @@ void fragment() {
 	float n2 = texture(ntex, uv * 0.045).r;
 	vec3 tint = mix(c1.rgb, c2.rgb, smoothstep(0.3, 0.7, n));
 	tint = mix(tint, c3.rgb, smoothstep(0.6, 0.85, n2) * 0.5);
-	vec3 g = texture(gtex, uv * 0.11).rgb;
-	vec3 col = g * mix(vec3(1.0), tint * 1.9, 0.55);
+	vec3 g = texture(gtex, uv * 0.11, 0.6).rgb;
+	float gl = dot(g, vec3(0.3, 0.59, 0.11));
+	vec3 col = mix(g * mix(vec3(1.0), tint * 1.9, 0.55), tint * (0.55 + gl * 1.0), 0.5);
 	float slope = smoothstep(0.92, 0.72, wn.y);
 	vec3 r = texture(rktex, uv * 0.07).rgb * rock.rgb * 1.4;
 	col = mix(col, r, slope);
@@ -400,7 +405,8 @@ func _road() -> void:
 		styles[bridge_style[i]] = true
 	for st_name in styles:
 		var tex: String = {"wood": "brown_planks_03", "metal": "metal_plate", "stone": "cobblestone_floor_01"}.get(st_name, "brown_planks_03")
-		var dm := _shader_mat(ROAD_SHADER, {"c1": Color(0.75, 0.7, 0.65), "c2": Color(0.7, 0.65, 0.6), "c3": Color(0.8, 0.75, 0.7), "rough": 0.6 if st_name == "metal" else 0.8,
+		var dc: Color = {"wood": Color(0.78, 0.55, 0.36), "metal": Color(0.62, 0.64, 0.68), "stone": Color(0.76, 0.72, 0.66)}.get(st_name, Color(0.75, 0.7, 0.65))
+		var dm := _shader_mat(ROAD_SHADER, {"c1": dc, "c2": dc.darkened(0.1), "c3": dc.lightened(0.1), "paint": 0.3, "rough": 0.6 if st_name == "metal" else 0.8,
 			"ntex": _noise_tex(0.02), "rtex": _ptex(tex, "diff"), "rnrm": _ptex(tex, "nor")})
 		var this_style := func(i: int) -> bool: return deck_road.call(i) and bridge_style.get(i, "") == st_name
 		_add_mesh(_ribbon(-half - 1.3, half + 1.3, 0.03, 10.0, false, this_style, true), dm, false)
@@ -409,19 +415,14 @@ func _road() -> void:
 		_add_mesh(_ribbon(-half - 1.3, half + 1.3, -0.7, 10.0, false, this_style), under, true)
 		for s in [-1.0, 1.0]:
 			_add_mesh(_skirt(s * (half + 1.3), -0.7, this_style, true), under, true)
-	# curbs
-	var img := Image.create(4, 16, false, Image.FORMAT_RGB8)
-	for y in 16:
-		for x in 4:
-			img.set_pixel(x, y, Color(0.9, 0.12, 0.1) if y < 8 else Color(0.97, 0.97, 0.97))
-	var ct := ImageTexture.create_from_image(img)
-	var cm := StandardMaterial3D.new()
-	cm.albedo_texture = ct
-	cm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-	cm.roughness = 0.6
+	# stone kerbs (or painted stripes in the city) and themed borders
+	var bd: Dictionary = BORDERS.get(def["theme"], BORDERS["beach"])
+	var kc: Array = bd["curb"]
+	var km := _shader_mat(KERB_SHADER, {"k1": _col(kc[0]), "k2": _col(kc[1]), "grout": 0.0 if bd["kind"] == "barrier" else 1.0,
+		"glow": _col(bd.get("glow", "000000")), "rtex": _ptex(theme["rock_tex"], "diff")})
+	var kerb_keep := func(i: int) -> bool: return ground_road.call(i)
 	for s in [-1.0, 1.0]:
-		_add_mesh(_ribbon(s * half, s * (half + 1.3), 0.06, 3.0, true, ground_road), cm, false)
-	# skirts (track sides down to the ground) and walls
+		_add_mesh(_ribbon(s * half, s * (half + 1.3), 0.07, 2.2, true, kerb_keep), km, false)
 	var sk := StandardMaterial3D.new()
 	sk.albedo_texture = _noise_tex(0.04)
 	sk.albedo_color = _col(theme["skirt"][0]).lerp(Color.WHITE, 0.15)
@@ -430,19 +431,251 @@ func _road() -> void:
 	sk.normal_enabled = true
 	sk.normal_texture = _noise_tex(0.06, true, true)
 	sk.roughness = 0.95
-	var wall_img := Image.create(2, 16, false, Image.FORMAT_RGB8)
-	for y in 16:
-		for x in 2:
-			wall_img.set_pixel(x, y, _col(theme["wall"]) if y < 8 else _col(theme["wall2"]))
-	var wm := StandardMaterial3D.new()
-	wm.albedo_texture = ImageTexture.create_from_image(wall_img)
-	wm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-	wm.roughness = 0.45
-	wm.metallic = 0.1
 	for s in [-1.0, 1.0]:
-		var edge: float = s * (half + 1.3)
-		_add_mesh(_skirt(edge, -4.0, ground_road), sk, true)
-		_add_mesh(_wall(edge, s, solid), wm, true)
+		_add_mesh(_skirt(s * (half + 1.3), -4.0, ground_road), sk, true)
+	var open_ground := func(i: int) -> bool: return ground_road.call(i) and f_tunnel[i] == 0
+	var in_tunnel := func(i: int) -> bool: return ground_road.call(i) and f_tunnel[i] == 1
+	_border(bd["kind"], open_ground, bd)
+	_border("barrier", in_tunnel, bd)
+	for st_name in styles:
+		var this_style := func(i: int) -> bool: return deck_road.call(i) and bridge_style.get(i, "") == st_name
+		var bb: Dictionary = {"wood": {"kind": "fence", "wood": "8a5a32"}, "metal": {"kind": "barrier"}, "stone": {"kind": "stone", "stone": "a8a090", "top": "8aa060"}}[st_name]
+		_border(bb["kind"], this_style, bb, 0.0)
+
+const BORDERS := {
+	"beach": {"kind": "fence", "wood": "b98048", "rope": true, "curb": ["eedab0", "cdb48a"]},
+	"jungle": {"kind": "stone", "stone": "a49e88", "top": "5d9a34", "curb": ["9a9682", "7a7664"]},
+	"volcano": {"kind": "stone", "stone": "3e3432", "glow": "ff5a10", "curb": ["50443f", "342b29"]},
+	"ice": {"kind": "ice", "stone": "a8dcff", "top": "ffffff", "curb": ["eef7ff", "b4d8f4"]},
+	"desert": {"kind": "stone", "stone": "cc7a48", "top": "eab580", "curb": ["e0a874", "bf7f4e"]},
+	"city": {"kind": "barrier", "curb": ["ffcf3a", "1a1a1a"], "wall": "ffcf3a", "wall2": "1a1a1a"},
+	"port": {"kind": "fence", "wood": "7a5232", "rope": true, "curb": ["d0c2a2", "aa9a7c"]},
+	"autumn": {"kind": "fence", "wood": "6e4a2c", "curb": ["b0a896", "8c8474"]},
+	"cave": {"kind": "stone", "stone": "4e4250", "glow": "33e8ff", "curb": ["5e525c", "403640"]},
+}
+
+const KERB_SHADER := """
+shader_type spatial;
+uniform vec4 k1 : source_color;
+uniform vec4 k2 : source_color;
+uniform vec4 glow : source_color;
+uniform float grout = 1.0;
+uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap;
+float h1(float x) { return fract(sin(x * 91.7) * 43758.5); }
+void fragment() {
+	float u = UV.y * 1.6;
+	float id = floor(u);
+	float f = fract(u);
+	float r = h1(id);
+	vec3 base = mix(k1.rgb, k2.rgb, grout > 0.5 ? step(0.5, r) * 0.6 + r * 0.3 : mod(id, 2.0));
+	vec3 t = texture(rtex, vec2(UV.x * 0.7, UV.y * 0.6)).rgb;
+	float tl = dot(t, vec3(0.3, 0.59, 0.11));
+	vec3 col = base * mix(1.0, 0.65 + tl * 0.8, grout);
+	float edge = min(min(f, 1.0 - f) * 6.0, min(UV.x, 1.0 - UV.x) * 9.0);
+	float bev = smoothstep(0.0, 0.35, edge);
+	col *= mix(1.0, mix(0.35, 1.0, bev) * (0.95 + 0.1 * (1.0 - UV.x)), grout);
+	ALBEDO = col;
+	ROUGHNESS = mix(0.55, 0.9, grout);
+	EMISSION = glow.rgb * (1.0 - bev) * grout * 2.0 * (0.7 + 0.3 * sin(TIME * 2.0 + id));
+	NORMAL_MAP = vec3(0.5 + (UV.x < 0.5 ? -0.25 : 0.25) * (1.0 - bev) * grout, 0.5, 1.0);
+}
+"""
+
+const BORDER_SHADER := """
+shader_type spatial;
+uniform vec4 stone : source_color;
+uniform vec4 top : source_color;
+uniform vec4 glow : source_color;
+uniform float top_amt = 0.0;
+uniform float rough = 0.9;
+uniform float ice = 0.0;
+uniform sampler2D tex : source_color, repeat_enable, filter_linear_mipmap;
+uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap;
+varying vec3 wp;
+varying vec3 wn;
+varying float ly;
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	ly = VERTEX.y;
+}
+void fragment() {
+	vec3 bw = pow(abs(wn), vec3(4.0));
+	bw /= (bw.x + bw.y + bw.z);
+	vec3 t = texture(tex, wp.zy * 0.35).rgb * bw.x + texture(tex, wp.xz * 0.35).rgb * bw.y + texture(tex, wp.xy * 0.35).rgb * bw.z;
+	float tl = dot(t, vec3(0.3, 0.59, 0.11));
+	vec3 col = stone.rgb * COLOR.rgb * (0.55 + tl * 0.9);
+	float tp = smoothstep(0.55, 0.85, wn.y) * top_amt;
+	col = mix(col, top.rgb * (0.7 + tl * 0.6), tp);
+	col *= mix(0.55, 1.0, smoothstep(-0.3, 0.35, ly));
+	ALBEDO = col;
+	ROUGHNESS = mix(rough, 0.95, tp);
+	SPECULAR = mix(0.5, 0.9, ice);
+	RIM = ice * 0.8;
+	RIM_TINT = 0.2;
+	EMISSION = glow.rgb * smoothstep(0.15, -0.35, ly) * 2.5 + stone.rgb * ice * 0.25;
+}
+"""
+
+var _stone_cache: Array = []
+
+func _stone_meshes() -> Array:
+	if not _stone_cache.is_empty():
+		return _stone_cache
+	var r := RandomNumberGenerator.new()
+	r.seed = 7
+	for v in 3:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		# chamfered block: bottom ring (buried), mid ring, inset top ring, top cap
+		var rings := [[1.0, -0.45], [1.0, 0.62], [0.78, 0.95]]
+		var cs := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
+		var pts := []
+		for rg in rings:
+			var ring := []
+			for c in cs:
+				ring.append(Vector3(c.x * 0.5 * rg[0] + r.randf_range(-0.05, 0.05), rg[1] + r.randf_range(-0.06, 0.06), c.y * 0.5 * rg[0] + r.randf_range(-0.05, 0.05)))
+			pts.append(ring)
+		for k in 2:
+			for c in 4:
+				var a: Vector3 = pts[k][c]
+				var b: Vector3 = pts[k][(c + 1) % 4]
+				var a2: Vector3 = pts[k + 1][c]
+				var b2: Vector3 = pts[k + 1][(c + 1) % 4]
+				var out := (a + b) * 0.5
+				out.y = 0.0
+				_tri(st, a, a2, b, out)
+				_tri(st, b, a2, b2, out)
+		var tp: Array = pts[2]
+		_tri(st, tp[0], tp[1], tp[2], Vector3.UP)
+		_tri(st, tp[0], tp[2], tp[3], Vector3.UP)
+		st.generate_normals()
+		_stone_cache.append(st.commit())
+	return _stone_cache
+
+## themed border along the outer edge of the kerbs on the samples where keep(i) holds
+func _border(kind: String, keep: Callable, bd: Dictionary, extra := 0.0) -> void:
+	var any := false
+	for i in N:
+		if keep.call(i):
+			any = true
+			break
+	if not any:
+		return
+	var edge := half + 1.3 + extra
+	if kind == "barrier":
+		var c1: String = bd.get("wall", theme["wall"])
+		var c2: String = bd.get("wall2", theme["wall2"])
+		var wall_img := Image.create(2, 16, false, Image.FORMAT_RGB8)
+		for y in 16:
+			for x in 2:
+				wall_img.set_pixel(x, y, _col(c1) if y < 8 else _col(c2))
+		var wm := StandardMaterial3D.new()
+		wm.albedo_texture = ImageTexture.create_from_image(wall_img)
+		wm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		wm.roughness = 0.45
+		wm.metallic = 0.1
+		if theme.get("neon", false):
+			wm.emission_enabled = true
+			wm.emission = _col(c1) * 0.35
+		for s in [-1.0, 1.0]:
+			_add_mesh(_wall(s * edge, s, keep), wm, true)
+		return
+	if kind == "stone" or kind == "ice":
+		var meshes := _stone_meshes()
+		var tfs := [[], [], []]
+		var cols := [[], [], []]
+		for s in [-1.0, 1.0]:
+			var acc := 0.0
+			for i in N:
+				acc += seg
+				if not keep.call(i) or acc < 2.15:
+					continue
+				acc = 0.0
+				var lat: float = s * (edge + 0.55)
+				var yaw := heading_at(i) + rng.randf_range(-0.12, 0.12)
+				var sc := Vector3(rng.randf_range(1.9, 2.3), rng.randf_range(0.75, 1.1), rng.randf_range(1.0, 1.25))
+				if kind == "ice":
+					sc.y *= 1.15
+				var tf := Transform3D(Basis(Vector3.UP, yaw).scaled(sc), Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat))
+				var v := rng.randi() % 3
+				tfs[v].append(tf)
+				var g := rng.randf_range(0.82, 1.1)
+				cols[v].append(Color(g, g, g))
+		var mat := _shader_mat(BORDER_SHADER, {"stone": _col(bd.get("stone", "a0a0a0")), "top": _col(bd.get("top", "ffffff")),
+			"top_amt": 1.0 if bd.has("top") else 0.0, "glow": _col(bd.get("glow", "000000")),
+			"rough": 0.12 if kind == "ice" else 0.9, "ice": 1.0 if kind == "ice" else 0.0,
+			"tex": _ptex("snow_02" if kind == "ice" else theme["rock_tex"], "diff"), "nrm": _ptex(theme["rock_tex"], "nor")})
+		for v in 3:
+			var m: ArrayMesh = (meshes[v] as ArrayMesh).duplicate()
+			m.surface_set_material(0, mat)
+			_multi("stone%d" % v, tfs[v], true, cols[v], m)
+		return
+	# wooden fence: posts + two rails (rope on beach/port)
+	var wood := _shader_mat(BORDER_SHADER, {"stone": _col(bd.get("wood", "8a5a32")), "top": Color.WHITE, "top_amt": 0.0, "glow": Color.BLACK,
+		"rough": 0.85, "ice": 0.0, "tex": _ptex("brown_planks_03", "diff"), "nrm": _ptex("brown_planks_03", "nor")})
+	var post_tf := []
+	var post_col := []
+	for s in [-1.0, 1.0]:
+		var acc := 99.0
+		for i in N:
+			acc += seg
+			if not keep.call(i) or acc < 3.0:
+				continue
+			acc = 0.0
+			var lat: float = s * (edge + 0.35)
+			post_tf.append(Transform3D(Basis(Vector3.UP, heading_at(i) + rng.randf_range(-0.1, 0.1)).rotated(Vector3(tx[i], 0, tz[i]).normalized(), rng.randf_range(-0.05, 0.05)), Vector3(px[i] + nx[i] * lat, py[i] + 0.5, pz[i] + nz[i] * lat)))
+			var g := rng.randf_range(0.8, 1.1)
+			post_col.append(Color(g, g, g))
+	var post := _box(0.3, 1.6, 0.3)
+	post.material = wood
+	_multi("post", post_tf, true, post_col, post)
+	var rope: bool = bd.get("rope", false)
+	var rail_mat: Material = wood
+	if rope:
+		rail_mat = _mat("d8c08a", 0.9)
+	for s in [-1.0, 1.0]:
+		for y in ([0.95] if rope else [0.55, 1.05]):
+			_add_mesh(_rail(s * (edge + 0.35), y, 0.08 if rope else 0.16, 0.08 if rope else 0.24, keep), rail_mat, true)
+
+## a thin rectangular rail following the track at a given lateral offset and height
+func _rail(lat: float, y: float, w: float, h: float, keep: Callable) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var prof := [[-w, -h], [w, -h], [w, h], [-w, h]]
+	var any := false
+	for i in N:
+		var j := (i + 1) % N
+		if not keep.call(i) or not keep.call(j):
+			continue
+		any = true
+		for k in 4:
+			var p0: Array = prof[k]
+			var p1: Array = prof[(k + 1) % 4]
+			var a0 := Vector3(px[i] + nx[i] * (lat + p0[0]), py[i] + y + p0[1], pz[i] + nz[i] * (lat + p0[0]))
+			var a1 := Vector3(px[i] + nx[i] * (lat + p1[0]), py[i] + y + p1[1], pz[i] + nz[i] * (lat + p1[0]))
+			var b0 := Vector3(px[j] + nx[j] * (lat + p0[0]), py[j] + y + p0[1], pz[j] + nz[j] * (lat + p0[0]))
+			var b1 := Vector3(px[j] + nx[j] * (lat + p1[0]), py[j] + y + p1[1], pz[j] + nz[j] * (lat + p1[0]))
+			var c := Vector3(px[i] + nx[i] * lat, py[i] + y, pz[i] + nz[i] * lat)
+			var out := (a0 + a1) * 0.5 - c
+			_tri(st, a0, a1, b0, out)
+			_tri(st, b0, a1, b1, out)
+	if not any:
+		return ArrayMesh.new()
+	st.generate_normals()
+	return st.commit()
+
+## add a triangle wound so its front face points along `out`
+func _tri(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, out: Vector3) -> void:
+	st.set_color(Color.WHITE)
+	if (p2 - p0).cross(p1 - p0).dot(out) >= 0.0:
+		st.add_vertex(p0)
+		st.add_vertex(p1)
+		st.add_vertex(p2)
+	else:
+		st.add_vertex(p0)
+		st.add_vertex(p2)
+		st.add_vertex(p1)
 
 func _ribbon(a: float, b: float, dy: float, vs: float, flip := false, keep := Callable(), tunnel_col := false) -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -669,24 +902,24 @@ func _environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = theme["amb"] * 1.6
+	env.ambient_light_energy = theme["amb"] * 1.85
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.05
-	env.tonemap_white = 6.0
+	env.tonemap_exposure = 1.12 * float(theme.get("exposure", 1.0))
+	env.tonemap_white = 5.0
 	env.glow_enabled = true
-	env.glow_intensity = 0.75
-	env.glow_strength = 1.0
-	env.glow_bloom = 0.06
+	env.glow_intensity = 0.9
+	env.glow_strength = 1.05
+	env.glow_bloom = 0.1
 	env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.fog_enabled = true
 	env.fog_light_color = _col(theme["fog"])
-	env.fog_density = theme.get("fog_d", 0.0011)
+	env.fog_density = theme.get("fog_d", 0.0011) * 0.6
 	env.fog_sky_affect = 0.08
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.18
-	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.32
+	env.adjustment_contrast = 1.1
 	if RenderingServer.get_current_rendering_method() == "forward_plus" and int(Game.setting("quality")) >= 3:
 		env.ssao_enabled = true
 		env.ssao_radius = 1.6
@@ -704,7 +937,7 @@ func _environment() -> void:
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.light_color = _col(theme["sun"])
-	sun.light_energy = theme["sun_e"]
+	sun.light_energy = theme["sun_e"] * 1.12
 	var sr: Array = theme.get("sun_rot", [-52, -35])
 	sun.rotation_degrees = Vector3(sr[0], sr[1], 0)
 	sun.shadow_enabled = true
@@ -1078,14 +1311,17 @@ func _grass() -> void:
 
 ## curve chevrons, tyre stacks, flag poles, torches and extra arches
 func _trackside() -> void:
+	var urban: bool = theme.get("neon", false)
 	var img := Image.create(64, 32, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.85, 0.12, 0.1))
+	img.fill(Color(0.85, 0.12, 0.1) if urban else Color(0.55, 0.34, 0.17))
 	for x in 64:
 		for y in 32:
 			var cx := float(x % 21)
 			var dy: float = abs(y - 15.5)
-			if abs(cx - (5.0 + dy * 0.55)) < 3.2:
-				img.set_pixel(x, y, Color(1, 0.95, 0.85))
+			if not urban and (y < 2 or y > 29 or x < 2 or x > 61):
+				img.set_pixel(x, y, Color(0.32, 0.19, 0.09))
+			elif abs(cx - (5.0 + dy * 0.55)) < 3.2:
+				img.set_pixel(x, y, Color(1, 0.95, 0.85) if urban else Color(1.0, 0.82, 0.25))
 	var chev_tex := ImageTexture.create_from_image(img)
 	var cm := StandardMaterial3D.new()
 	cm.albedo_texture = chev_tex
@@ -1093,7 +1329,7 @@ func _trackside() -> void:
 	cm.emission_texture = chev_tex
 	cm.emission_energy_multiplier = 0.25
 	cm.roughness = 0.5
-	var post_m := _mat("d8d8d8", 0.4, 0.0, 0.6)
+	var post_m := _mat("d8d8d8", 0.4, 0.0, 0.6) if urban else _mat("6a4426", 0.85)
 	var tyre_tf := []
 	var tyre_col := []
 	var last_sign := -100
@@ -1111,8 +1347,8 @@ func _trackside() -> void:
 		var pa := Vector2(px[ahead], pz[ahead])
 		if pr.distance_to(pa) > pl.distance_to(pa):
 			sgn = -1.0
-		# tyre stacks every ~3 m on the outside of curves
-		for h in 2:
+		# tyre stacks every ~3 m on the outside of curves (city only; elsewhere the themed border does the job)
+		for h in (2 if urban else 0):
 			var lat: float = sgn * (half + 2.35)
 			tyre_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(px[i] + nx[i] * lat, py[i] + 0.22 + h * 0.42, pz[i] + nz[i] * lat)))
 			tyre_col.append(Color(0.12, 0.12, 0.13) if (i / 3 + h) % 3 != 0 else (Color(0.9, 0.15, 0.1) if sgn > 0 else Color(0.95, 0.95, 0.95)))
@@ -1160,8 +1396,8 @@ func _trackside() -> void:
 			var f := Transform3D(Basis(Vector3.UP, heading_at(i) + PI * 0.5), p + Vector3(0, 3.9, 0)).translated_local(Vector3(0, 0, 0.55))
 			flag_tf.append(f)
 			flag_col.append(fcols[(i / 22 + (1 if s > 0 else 0)) % fcols.size()])
-	var pole := _cyl(0.05, 0.07, 4.4, 6)
-	pole.material = _mat("e8e8e8", 0.35, 0.0, 0.7)
+	var pole := _cyl(0.05, 0.07, 4.4, 6) if urban else _cyl(0.07, 0.1, 4.4, 6)
+	pole.material = _mat("e8e8e8", 0.35, 0.0, 0.7) if urban else _mat("7a5030", 0.85)
 	_multi("pole", pole_tf, true, [], pole)
 	var flag := PrismMesh.new()
 	flag.size = Vector3(0.04, 0.9, 1.2)

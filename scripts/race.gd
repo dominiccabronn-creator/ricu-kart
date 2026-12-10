@@ -115,14 +115,16 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 # ---------------------------------------------------------------- pickups
 func _pickups() -> void:
 	box_mat = StandardMaterial3D.new()
-	box_mat.albedo_color = Color(1.0, 0.75, 0.15, 0.55)
-	box_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	box_mat.albedo_texture = load("res://assets/tex/brown_planks_03_diff.jpg")
+	box_mat.albedo_color = Color(1.25, 0.95, 0.6)
+	box_mat.normal_enabled = true
+	box_mat.normal_texture = load("res://assets/tex/brown_planks_03_nor.jpg")
+	box_mat.uv1_scale = Vector3(1.4, 1.4, 1.4)
 	box_mat.emission_enabled = true
-	box_mat.emission = Color(1.0, 0.6, 0.1)
-	box_mat.emission_energy_multiplier = 0.8
-	box_mat.roughness = 0.2
-	box_mat.metallic = 0.2
-	var frame_mat := KartModel.m(Color(1.0, 0.85, 0.3), 0.3, 0.6)
+	box_mat.emission = Color(1.0, 0.55, 0.1)
+	box_mat.emission_energy_multiplier = 0.18
+	box_mat.roughness = 0.75
+	var frame_mat := KartModel.m(Color(0.42, 0.25, 0.12), 0.8, 0.0)
 	var font = Game.title_font
 	var w: float = TrackData.TRACKS[track_index]["width"]
 	for f in TrackData.TRACKS[track_index]["boxes"]:
@@ -138,20 +140,23 @@ func _pickups() -> void:
 			n.add_child(mi)
 			for e in 4:
 				var ed := MeshInstance3D.new()
-				ed.mesh = KartModel.box(1.38, 0.08, 0.08)
+				ed.mesh = KartModel.box(1.4, 0.16, 0.16)
 				ed.material_override = frame_mat
 				ed.position = Vector3(0, 0.65 if e < 2 else -0.65, 0.65 if e % 2 == 0 else -0.65)
 				n.add_child(ed)
-			var q := Label3D.new()
-			q.text = "?"
-			q.font = font
-			q.font_size = 120
-			q.outline_size = 18
-			q.pixel_size = 0.008
-			q.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			q.modulate = Color(1, 1, 1)
-			q.outline_modulate = Color(0.6, 0.25, 0.0)
-			n.add_child(q)
+			for face in 4:
+				var q := Label3D.new()
+				q.text = "?"
+				q.font = font
+				q.font_size = 120
+				q.outline_size = 22
+				q.pixel_size = 0.0075
+				q.double_sided = false
+				q.modulate = Color(1.7, 1.35, 0.35)
+				q.outline_modulate = Color(0.35, 0.14, 0.0)
+				q.rotation.y = face * PI * 0.5
+				q.position = Vector3(sin(face * PI * 0.5), 0, cos(face * PI * 0.5)) * 0.67
+				n.add_child(q)
 			boxes.append({"n": n, "x": p.x, "y": p.y, "z": p.z, "t": 0.0})
 	var pm := track.pad_material()
 	for pd in TrackData.TRACKS[track_index]["pads"]:
@@ -979,10 +984,10 @@ func _update_fx(dt: float) -> void:
 
 # ---------------------------------------------------------------- camera
 func _snap_cam() -> void:
-	var dist := 6.8
-	cam_pos = Vector3(player.px - sin(cam_yaw) * dist, player.py + 2.9, player.pz - cos(cam_yaw) * dist)
+	var dist := 5.8
+	cam_pos = Vector3(player.px - sin(cam_yaw) * dist, player.py + 2.65, player.pz - cos(cam_yaw) * dist)
 	cam.position = cam_pos
-	cam.look_at(Vector3(player.px, player.py + 1.1, player.pz), Vector3.UP)
+	cam.look_at(Vector3(player.px + sin(cam_yaw) * 6.0, player.py + 2.1, player.pz + cos(cam_yaw) * 6.0), Vector3.UP)
 
 func _camera(dt: float) -> void:
 	var vp := get_viewport().get_visible_rect().size
@@ -990,8 +995,8 @@ func _camera(dt: float) -> void:
 	var target_yaw := player.h if player.spin <= 0.0 else cam_yaw
 	cam_yaw += wrapf(target_yaw - cam_yaw, -PI, PI) * min(1.0, dt * 4.5)
 	cam_y = lerp(cam_y, player.py, min(1.0, dt * (5.0 if player.grounded else 2.0)))
-	var dist := 8.6 if por else 6.8
-	var hh := 3.7 if por else 2.9
+	var dist := 7.4 if por else 5.8
+	var hh := 3.3 if por else 2.65
 	if state == "count":
 		var k: float = clamp((count_t - 1.0) / 2.8, 0.0, 1.0)
 		dist += k * 6.0
@@ -1001,11 +1006,11 @@ func _camera(dt: float) -> void:
 	var sh := shake * 0.35
 	shake = max(0.0, shake - dt)
 	cam.position = cam_pos + Vector3(randf_range(-sh, sh), randf_range(-sh, sh), 0)
-	var look := Vector3(player.px + sin(cam_yaw) * 4.0, cam_y + 1.2, player.pz + cos(cam_yaw) * 4.0)
+	var look := Vector3(player.px + sin(cam_yaw) * 6.0, cam_y + 2.1, player.pz + cos(cam_yaw) * 6.0)
 	cam.look_at(look, Vector3.UP)
 	cam_roll = lerp(cam_roll, -player.dr * 0.045 - player.steer_vis * 0.02, min(1.0, dt * 4.0))
 	cam.rotate_object_local(Vector3(0, 0, 1), cam_roll)
-	var fov: float = (78.0 if por else 68.0) + (10.0 if player.boost > 0.0 else 0.0) + max(0.0, player.s - Kart.BASE_TOP) * 0.25
+	var fov: float = (76.0 if por else 66.0) + (10.0 if player.boost > 0.0 else 0.0) + max(0.0, player.s - Kart.BASE_TOP) * 0.25
 	cam.fov = lerp(cam.fov, fov, min(1.0, dt * 5.0))
 
 func cleanup() -> void:

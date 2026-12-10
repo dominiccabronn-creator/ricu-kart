@@ -324,8 +324,8 @@ func _driver(ch: Dictionary) -> void:
 		part(cap(0.1, 0.55), suit, Vector3(s * 0.27, 0.38, 0.3), Vector3(1.25, 0, s * -0.35), Vector3.ONE, d)
 		part(sph(0.1), glove, Vector3(s * 0.15, 0.25, 0.62), Vector3.ZERO, Vector3.ONE, d)
 	head = Node3D.new()
-	head.position = Vector3(0, 1.0, 0.05)
-	head.scale = Vector3.ONE * 1.22
+	head.position = Vector3(0, 1.1, 0.06)
+	head.scale = Vector3.ONE * 1.5
 	d.add_child(head)
 	part(sph(0.34, 24, 16), hm, Vector3.ZERO, Vector3.ZERO, Vector3(1, 0.95, 1), head)
 	var ears: String = ch["ears"]
