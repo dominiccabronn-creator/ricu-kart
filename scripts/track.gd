@@ -158,6 +158,9 @@ func _noise_tex(freq: float, seamless := true, normal := false, size := 256, nty
 		t.bump_strength = 6.0
 	return t
 
+func _ptex(n: String, kind: String) -> Texture2D:
+	return load("res://assets/tex/%s_%s.jpg" % [n, kind])
+
 func _col(h: String) -> Color:
 	return Color.html(h)
 
@@ -177,20 +180,22 @@ uniform vec4 c2 : source_color;
 uniform vec4 c3 : source_color;
 uniform float rough = 0.85;
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
-uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap;
+uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D rnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 void fragment() {
+	vec2 tuv = vec2(UV.x * 2.0, UV.y * 1.25);
+	vec3 t = texture(rtex, tuv).rgb;
 	float n = texture(ntex, vec2(UV.x * 1.5, UV.y * 0.35)).r;
-	float n2 = texture(ntex, vec2(UV.x * 6.0, UV.y * 1.9)).r;
-	vec3 col = mix(c1.rgb, c2.rgb, smoothstep(0.35, 0.65, n));
-	col = mix(col, c3.rgb, smoothstep(0.55, 0.85, n2) * 0.6);
+	vec3 col = t * mix(vec3(1.0), c1.rgb * 1.7, 0.5) * (0.82 + n * 0.36);
+	col = mix(col, c3.rgb * t * 1.6, smoothstep(0.6, 0.85, n) * 0.35);
 	float lane = exp(-pow((UV.x - 0.36) * 10.0, 2.0)) + exp(-pow((UV.x - 0.64) * 10.0, 2.0));
-	col *= 1.0 - lane * 0.14;
+	col *= 1.0 - lane * 0.16;
 	float e = smoothstep(0.0, 0.05, UV.x) * smoothstep(1.0, 0.95, UV.x);
-	col *= mix(0.72, 1.0, e);
+	col *= mix(0.7, 1.0, e);
 	ALBEDO = col;
-	ROUGHNESS = rough - lane * 0.08;
-	NORMAL_MAP = texture(nrm, vec2(UV.x * 2.0, UV.y * 0.6)).rgb;
-	NORMAL_MAP_DEPTH = 0.7;
+	ROUGHNESS = rough - lane * 0.1;
+	NORMAL_MAP = texture(rnrm, tuv).rgb;
+	NORMAL_MAP_DEPTH = 1.2;
 }
 """
 
@@ -203,7 +208,11 @@ uniform vec4 sand : source_color;
 uniform vec4 rock : source_color;
 uniform float rough = 0.9;
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
-uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap;
+uniform sampler2D gtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D gnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D rktex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D rknrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D shtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 varying vec3 wp;
 varying vec3 wn;
 void vertex() {
@@ -214,18 +223,19 @@ void fragment() {
 	vec2 uv = wp.xz;
 	float n = texture(ntex, uv * 0.006).r;
 	float n2 = texture(ntex, uv * 0.045).r;
-	float n3 = texture(ntex, uv * 0.21).r;
-	vec3 col = mix(c1.rgb, c2.rgb, smoothstep(0.3, 0.7, n));
-	col = mix(col, c3.rgb, smoothstep(0.6, 0.85, n2) * 0.55);
-	col *= 0.9 + n3 * 0.2;
+	vec3 tint = mix(c1.rgb, c2.rgb, smoothstep(0.3, 0.7, n));
+	tint = mix(tint, c3.rgb, smoothstep(0.6, 0.85, n2) * 0.5);
+	vec3 g = texture(gtex, uv * 0.11).rgb;
+	vec3 col = g * mix(vec3(1.0), tint * 1.9, 0.55);
 	float slope = smoothstep(0.92, 0.72, wn.y);
-	col = mix(col, rock.rgb * (0.85 + n2 * 0.3), slope);
+	vec3 r = texture(rktex, uv * 0.07).rgb * rock.rgb * 1.4;
+	col = mix(col, r, slope);
 	float shore = smoothstep(0.35, -0.6, wp.y + n2 * 0.4);
-	col = mix(col, sand.rgb * (0.9 + n3 * 0.15), shore);
+	col = mix(col, texture(shtex, uv * 0.14).rgb * mix(vec3(1.0), sand.rgb * 1.5, 0.5), shore);
 	ALBEDO = col;
 	ROUGHNESS = mix(rough, 0.95, slope);
-	NORMAL_MAP = texture(nrm, uv * 0.08).rgb;
-	NORMAL_MAP_DEPTH = 0.6 + slope;
+	NORMAL_MAP = mix(texture(gnrm, uv * 0.11).rgb, texture(rknrm, uv * 0.07).rgb, slope);
+	NORMAL_MAP_DEPTH = 1.0;
 }
 """
 
@@ -318,8 +328,8 @@ void fragment() {
 func _road() -> void:
 	var road_mat := _shader_mat(ROAD_SHADER, {
 		"c1": _col(theme["road"][0]), "c2": _col(theme["road"][1]), "c3": _col(theme["road"][2]),
-		"rough": 0.3 if def["theme"] == "ice" else 0.85,
-		"ntex": _noise_tex(0.02), "nrm": _noise_tex(0.05, true, true)})
+		"rough": 0.45 if def["theme"] == "ice" else 0.85,
+		"ntex": _noise_tex(0.02), "rtex": _ptex(theme["road_tex"], "diff"), "rnrm": _ptex(theme["road_tex"], "nor")})
 	_add_mesh(_ribbon(-half, half, 0.03, 10.0), road_mat, false)
 	# curbs
 	var img := Image.create(4, 16, false, Image.FORMAT_RGB8)
@@ -521,8 +531,9 @@ func _terrain() -> void:
 	var gm := _shader_mat(GROUND_SHADER, {
 		"c1": _col(theme["ground"][0]), "c2": _col(theme["ground"][1]), "c3": _col(theme["ground"][2]),
 		"sand": _col(sand_c), "rock": _col(rock_c),
-		"rough": 0.35 if def["theme"] == "ice" else 0.92,
-		"ntex": _noise_tex(0.015), "nrm": _noise_tex(0.08, true, true)})
+		"rough": 0.5 if def["theme"] == "ice" else 0.92,
+		"ntex": _noise_tex(0.015), "gtex": _ptex(theme["ground_tex"], "diff"), "gnrm": _ptex(theme["ground_tex"], "nor"),
+		"rktex": _ptex(theme["rock_tex"], "diff"), "rknrm": _ptex(theme["rock_tex"], "nor"), "shtex": _ptex(theme["shore_tex"], "diff")})
 	var gi := _add_mesh(st.commit(), gm, false)
 	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var liq := PlaneMesh.new()
@@ -748,39 +759,83 @@ func _multi(kind: String, transforms: Array, shadow := true, colors := [], mesh:
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
 
+const EXTRAS := {"beach": [], "jungle": ["pillar"], "volcano": ["crystal"], "ice": ["icecrystal", "snowman"]}
+
 func _decor() -> void:
-	var kinds: Array = theme["decor"]
-	var buckets := {}
-	for k in kinds:
-		buckets[k] = []
+	var tint := _col(theme["tint"])
+	var rtint := _col(theme["rock_tint"])
+	var snow: float = theme["snow"]
+	var place := {}
+	var extras: Array = EXTRAS[def["theme"]]
+	var trees: Array = theme["trees"]
+	var bushes: Array = theme["bushes"]
+	var rocks: Array = theme["rocks"]
+	var th: Array = theme["tree_h"]
+	var add := func(model: String, x: float, z: float, h: float, wide := 1.0):
+		if not place.has(model):
+			place[model] = []
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(h * wide, h, h * wide))
+		place[model].append(Transform3D(b, Vector3(x, terrain_h(x, z) - 0.15, z)))
 	for i in range(0, N, 4):
 		for s in [-1.0, 1.0]:
-			if rng.randf() < 0.3:
+			if rng.randf() < 0.28:
 				continue
-			var d: float = s * rng.randf_range(half + 5.0, half + 40.0)
-			var x := px[i] + nx[i] * d
-			var z := pz[i] + nz[i] * d
-			if not off_track(x, z, half + 4.0):
+			var d: float = s * rng.randf_range(half + 5.0, half + 44.0)
+			var x := px[i] + nx[i] * d + rng.randf_range(-2.0, 2.0)
+			var z := pz[i] + nz[i] * d + rng.randf_range(-2.0, 2.0)
+			if not off_track(x, z, half + 4.5):
 				continue
-			if Vector2(x - center.x, z - center.z).length() > radius - 12.0:
+			if Vector2(x - center.x, z - center.z).length() > radius - 12.0 or terrain_h(x, z) < -0.6:
 				continue
-			var k: String = kinds[rng.randi() % kinds.size()]
-			var sc := rng.randf_range(0.8, 1.45)
-			var t := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(x, terrain_h(x, z) - 0.1, z))
-			buckets[k].append(t)
-	for k in buckets:
-		_multi(k, buckets[k])
+			var r := rng.randf()
+			if r < 0.42 and not trees.is_empty():
+				add.call(trees[rng.randi() % trees.size()], x, z, rng.randf_range(th[0], th[1]))
+			elif r < 0.68 and not bushes.is_empty():
+				add.call(bushes[rng.randi() % bushes.size()], x, z, rng.randf_range(1.1, 2.2))
+			elif r < 0.9 or extras.is_empty():
+				add.call(rocks[rng.randi() % rocks.size()], x, z, rng.randf_range(1.0, 3.2), rng.randf_range(0.8, 1.5))
+			else:
+				var k: String = extras[rng.randi() % extras.size()]
+				if not place.has("x_" + k):
+					place["x_" + k] = []
+				var sc := rng.randf_range(0.9, 1.4)
+				place["x_" + k].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * sc), Vector3(x, terrain_h(x, z) - 0.1, z)))
+	# a forest belt near the island's edge
+	if not trees.is_empty():
+		for k in 160:
+			var a := rng.randf() * TAU
+			var rr := rng.randf_range(radius - 40.0, radius - 14.0)
+			var x := center.x + cos(a) * rr
+			var z := center.z + sin(a) * rr
+			if off_track(x, z, half + 8.0) and terrain_h(x, z) > -0.5:
+				add.call(trees[rng.randi() % trees.size()], x, z, rng.randf_range(th[0], th[1] * 1.2))
+	for model in place:
+		if model.begins_with("x_"):
+			_multi(model.substr(2), place[model])
+		else:
+			var is_rock: bool = model.begins_with("Rock")
+			var m := Nature.mesh(model, rtint if is_rock else tint, snow)
+			if m:
+				_multi(model, place[model], true, [], m)
 	_grass()
 	_trackside()
-	# background mountains
-	var mts := []
-	for k in 30:
-		var a := k / 30.0 * TAU + rng.randf() * 0.2
-		var r := radius + rng.randf_range(70, 160)
-		var h := rng.randf_range(40, 110)
-		var w := rng.randf_range(40, 80)
-		mts.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w)), center + Vector3(cos(a) * r, -1.5, sin(a) * r)))
-	_multi("mountain", mts, false)
+	# background mountains: huge stylised rocks with snow caps where it fits
+	var mts := {}
+	var mt_snow := 1.0 if def["theme"] == "ice" else (0.45 if def["theme"] == "beach" else 0.0)
+	for k in 34:
+		var a := k / 34.0 * TAU + rng.randf() * 0.15
+		var r := radius + rng.randf_range(60, 150)
+		var h := rng.randf_range(45, 115)
+		var w := rng.randf_range(0.9, 1.6)
+		var model: String = "Rock_%d" % (1 + rng.randi() % 5)
+		if not mts.has(model):
+			mts[model] = []
+		mts[model].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(h * w, h, h * w * rng.randf_range(0.8, 1.2))), center + Vector3(cos(a) * r, -3.0, sin(a) * r)))
+	var mtint := {"beach": "c8d8b8", "jungle": "9fbf8f", "volcano": "3a2c2a", "ice": "c8d8ea"}[def["theme"]] as String
+	for model in mts:
+		var m := Nature.mesh(model, _col(mtint), mt_snow)
+		if m:
+			_multi(model, mts[model], false, [], m)
 	if def["theme"] == "volcano":
 		var vol := MeshInstance3D.new()
 		vol.mesh = _cyl(30, 140, 110, 32)
@@ -820,50 +875,57 @@ func _decor() -> void:
 		smoke.position = cr.position + Vector3(0, 4, 0)
 		add_child(smoke)
 
-## dense grass tufts / flowers / snow lumps / embers close to the track
+## dense grass, flowers and plants (or snow lumps / embers) close to the track
 func _grass() -> void:
 	var th: String = def["theme"]
+	var cover: Array = theme["cover"]
+	if not cover.is_empty():
+		var place := {}
+		for i in range(0, N, 1):
+			for s in [-1.0, 1.0]:
+				if rng.randf() < 0.35:
+					continue
+				var d: float = s * rng.randf_range(half + 2.3, half + 18.0)
+				var x := px[i] + nx[i] * d + rng.randf_range(-0.6, 0.6)
+				var z := pz[i] + nz[i] * d + rng.randf_range(-0.6, 0.6)
+				if not off_track(x, z, half + 1.8):
+					continue
+				var y := terrain_h(x, z)
+				if y < -0.7:
+					continue
+				var model: String = cover[rng.randi() % cover.size()]
+				var h := rng.randf_range(0.5, 0.9) if model.begins_with("Grass") else rng.randf_range(0.45, 0.8)
+				if model.begins_with("Plant"):
+					h = rng.randf_range(0.8, 1.3)
+				if not place.has(model):
+					place[model] = []
+				place[model].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * h), Vector3(x, y - 0.03, z)))
+		for model in place:
+			var m := Nature.mesh(model, _col(theme["tint"]), 0.0)
+			if m:
+				_multi(model, place[model], false, [], m)
+		return
 	var parts := []
 	var mats := []
-	match th:
-		"ice":
-			parts = [[_sph(0.5, 8, 4), _tr(Vector3(0, 0, 0), Vector3.ZERO, Vector3(1.4, 0.45, 1.0)), 0]]
-			mats = [_mat("ffffff", 0.5)]
-		"volcano":
-			parts = [[_sph(0.25, 6, 3), _tr(Vector3.ZERO, Vector3(0.4, 0.3, 0)), 0]]
-			var em := _mat("ff6a1a", 0.6, 3.0)
-			mats = [em]
-		_:
-			for k in 7:
-				parts.append([_cone(0.07, 0.7 + (k % 3) * 0.2, 4), Transform3D(Basis.from_euler(Vector3(cos(k * 2.3) * 0.35, 0, sin(k * 2.3) * 0.35)), Vector3(cos(k * 1.7) * 0.15, 0.35, sin(k * 1.7) * 0.15)), 0])
-			var gm := StandardMaterial3D.new()
-			gm.vertex_color_use_as_albedo = true
-			gm.roughness = 0.8
-			mats = [gm]
+	if th == "ice":
+		parts = [[_sph(0.5, 8, 4), _tr(Vector3(0, 0, 0), Vector3.ZERO, Vector3(1.4, 0.45, 1.0)), 0]]
+		mats = [_mat("ffffff", 0.5)]
+	else:
+		parts = [[_sph(0.25, 6, 3), _tr(Vector3.ZERO, Vector3(0.4, 0.3, 0)), 0]]
+		mats = [_mat("ff6a1a", 0.6, 3.0)]
 	var mesh := merge(parts, mats)
 	var tf := []
-	var cols := []
-	var palette: Array = ["#5fbf3f", "#4aa83a", "#7ccf4f", "#3f9a35"] if th != "jungle" else ["#3f9a35", "#2f8a2c", "#5ab045", "#78c050"]
-	var flowers: Array = ["#ff5a7a", "#ffd23a", "#ffffff", "#c078ff"]
-	for i in range(0, N, 1):
+	for i in range(0, N, 2):
 		for s in [-1.0, 1.0]:
-			if rng.randf() < 0.45:
+			if rng.randf() < 0.5:
 				continue
 			var d: float = s * rng.randf_range(half + 2.3, half + 16.0)
-			var x := px[i] + nx[i] * d + rng.randf_range(-0.5, 0.5)
-			var z := pz[i] + nz[i] * d + rng.randf_range(-0.5, 0.5)
+			var x := px[i] + nx[i] * d
+			var z := pz[i] + nz[i] * d
 			if not off_track(x, z, half + 1.8):
 				continue
-			var y := terrain_h(x, z)
-			if y < -0.8:
-				continue
-			var sc := rng.randf_range(0.7, 1.4)
-			tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * sc), Vector3(x, y, z)))
-			if th in ["beach", "jungle"] and rng.randf() < 0.12:
-				cols.append(Color(flowers[rng.randi() % flowers.size()]))
-			else:
-				cols.append(Color(palette[rng.randi() % palette.size()]))
-	_multi("grass", tf, false, cols if th in ["beach", "jungle"] else [], mesh)
+			tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.4)), Vector3(x, terrain_h(x, z), z)))
+	_multi("lumps", tf, false, [], mesh)
 
 ## curve chevrons, tyre stacks, flag poles, torches and extra arches
 func _trackside() -> void:

@@ -1,0 +1,154 @@
+class_name Nature
+## Loads the CC0 Quaternius nature models, bakes them into normalised meshes (base at origin, height 1)
+## and gives them a shared foliage shader with wind sway, theme tint and optional snow cover.
+
+static var _cache := {}
+static var _mats := {}
+
+const OPAQUE_SHADER := """
+shader_type spatial;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform bool use_normal = false;
+uniform vec4 tint : source_color = vec4(1.0);
+uniform float snow = 0.0;
+varying vec3 wn;
+void vertex() { wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz); }
+void fragment() {
+	vec3 c = texture(albedo_tex, UV).rgb * tint.rgb;
+	float s = smoothstep(0.35, 0.7, wn.y) * snow;
+	ALBEDO = mix(c, vec3(0.93, 0.96, 1.0), s);
+	ROUGHNESS = mix(0.88, 0.55, s);
+	if (use_normal) { NORMAL_MAP = texture(normal_tex, UV).rgb; }
+}
+"""
+
+const LEAF_SHADER := """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform vec4 tint : source_color = vec4(1.0);
+uniform float snow = 0.0;
+uniform float wind = 1.0;
+varying vec3 wn;
+void vertex() {
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float h = max(wp.y - MODEL_MATRIX[3].y, 0.0);
+	vec3 off = vec3(sin(TIME * 1.6 + wp.x * 0.35 + wp.z * 0.2), 0.0, cos(TIME * 1.25 + wp.z * 0.3)) * wind * h * 0.018;
+	VERTEX = (inverse(MODEL_MATRIX) * vec4(wp + off, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	vec4 a = texture(albedo_tex, UV);
+	vec3 c = a.rgb * tint.rgb;
+	float s = smoothstep(0.2, 0.6, abs(wn.y)) * snow;
+	ALBEDO = mix(c, vec3(0.93, 0.96, 1.0), s);
+	ROUGHNESS = 0.8;
+	BACKLIGHT = vec3(0.25) * c;
+	ALPHA = a.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
+}
+"""
+
+static var _shaders := {}
+
+static func _shader(leaf: bool) -> Shader:
+	var k := "leaf" if leaf else "opaque"
+	if not _shaders.has(k):
+		var s := Shader.new()
+		s.code = LEAF_SHADER if leaf else OPAQUE_SHADER
+		_shaders[k] = s
+	return _shaders[k]
+
+static func _tex(n: String) -> Texture2D:
+	for ext in [".png", ".jpg"]:
+		var p: String = "res://assets/nature/" + n + ext
+		if ResourceLoader.exists(p):
+			return load(p)
+	return null
+
+static func material(mat_name: String, tint: Color, snow: float) -> ShaderMaterial:
+	var key := "%s|%s|%.2f" % [mat_name, tint.to_html(), snow]
+	if _mats.has(key):
+		return _mats[key]
+	var base := mat_name
+	if base == "Rock":
+		base = "Rocks"
+	var leaf := base.contains("Leaves") or base in ["Flowers", "Grass"]
+	var m := ShaderMaterial.new()
+	m.shader = _shader(leaf)
+	var t := _tex(base)
+	if t:
+		m.set_shader_parameter("albedo_tex", t)
+	if not leaf:
+		var nt := _tex(base + "_Normal")
+		if nt:
+			m.set_shader_parameter("normal_tex", nt)
+			m.set_shader_parameter("use_normal", true)
+	else:
+		m.set_shader_parameter("wind", 0.4 if base in ["Flowers", "Grass"] else 1.0)
+	m.set_shader_parameter("tint", tint)
+	m.set_shader_parameter("snow", snow)
+	_mats[key] = m
+	return m
+
+static func _collect(n: Node, xf: Transform3D, out: Array) -> void:
+	var t := xf
+	if n is Node3D:
+		t = xf * (n as Node3D).transform
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+		out.append([(n as MeshInstance3D).mesh, t])
+	for c in n.get_children():
+		_collect(c, t, out)
+
+## Normalised mesh for a model file (without extension), materials themed by tint/snow.
+static func mesh(model: String, tint := Color.WHITE, snow := 0.0) -> ArrayMesh:
+	var key := "%s|%s|%.2f" % [model, tint.to_html(), snow]
+	if _cache.has(key):
+		return _cache[key]
+	var path := "res://assets/nature/%s.gltf" % model
+	if not ResourceLoader.exists(path):
+		path = "res://assets/nature/%s.fbx" % model
+	var ps = load(path)
+	if ps == null:
+		return null
+	var root: Node = ps.instantiate()
+	var parts := []
+	_collect(root, Transform3D.IDENTITY, parts)
+	root.free()
+	# group surfaces by material name, baking node transforms
+	var groups := {}
+	var aabb := AABB()
+	var first := true
+	for p in parts:
+		var m: Mesh = p[0]
+		var xf: Transform3D = p[1]
+		for s in m.get_surface_count():
+			var mt := m.surface_get_material(s)
+			var mn: String = mt.resource_name if mt else "Rock"
+			if mn == "":
+				mn = "Rock"
+			if not groups.has(mn):
+				groups[mn] = []
+			groups[mn].append([m, s, xf])
+			var arr := m.surface_get_arrays(s)
+			for v in arr[Mesh.ARRAY_VERTEX]:
+				var w: Vector3 = xf * v
+				if first:
+					aabb = AABB(w, Vector3.ZERO)
+					first = false
+				else:
+					aabb = aabb.expand(w)
+	var sc: float = 1.0 / maxf(aabb.size.y, 0.0001)
+	var norm := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * sc), Vector3.ZERO) * Transform3D(Basis.IDENTITY, -Vector3(aabb.get_center().x, aabb.position.y, aabb.get_center().z))
+	var out := ArrayMesh.new()
+	for mn in groups:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for g in groups[mn]:
+			st.append_from(g[0], g[1], norm * (g[2] as Transform3D))
+		var arr := st.commit_to_arrays()
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(out.get_surface_count() - 1, material(mn, tint, snow))
+	_cache[key] = out
+	return out

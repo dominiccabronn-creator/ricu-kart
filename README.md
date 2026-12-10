@@ -26,3 +26,5 @@ Deschide folderul în Godot 4.4 și apasă F5. Comenzi: săgeți/WASD, Spațiu =
 - Sunete motor/derapaj/impact și textura de fum: Kenney Starter Kit Racing (CC0)
 - Fonturi: Baloo 2 și Nunito (SIL Open Font License)
 - Muzica și celelalte efecte sonore sunt generate de `tools/gen_audio.py`
+- Copaci, tufișuri, flori, iarbă și stânci: Quaternius „Ultimate Stylized Nature” (CC0)
+- Texturi pentru drum și teren: Poly Haven (CC0)
