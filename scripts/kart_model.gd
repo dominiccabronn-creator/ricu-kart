@@ -401,6 +401,42 @@ func _driver(ch: Dictionary) -> void:
 			for s in [-1.0, 1.0]:
 				part(sph(0.115), hm, Vector3(s * 0.23, 0.25, 0), Vector3.ZERO, Vector3(1, 1, 0.6), head)
 				part(sph(0.06), snout, Vector3(s * 0.23, 0.25, 0.04), Vector3.ZERO, Vector3(1, 1, 0.4), head, false)
+	# Distinct outlines read from both the garage and the chase camera.
+	match ch["name"]:
+		"Crocu":
+			for ridge in 4:
+				part(cyl(0.007, 0.075, 0.14, 5), snout, Vector3(0, 0.24 - ridge * 0.08, -0.18 - ridge * 0.043), Vector3(-0.65, 0, 0), Vector3.ONE, head)
+		"Bufnița":
+			for side in [-1, 1]:
+				part(sph(0.17), snout, Vector3(side * 0.23, -0.02, -0.18), Vector3(0.42, 0, side * 0.4), Vector3(0.55, 1.15, 0.63), head)
+		"Lupu":
+			head.scale *= Vector3(0.98, 1.08, 1.13)
+			for side in [-1, 1]:
+				part(cyl(0.01, 0.12, 0.26, 7), snout, Vector3(side * 0.25, -0.12, -0.06), Vector3(0, 0, -side * 2.45), Vector3.ONE, head)
+		"Ricu":
+			head.scale *= Vector3(1.09, 0.96, 1.0)
+			for side in [-1, 1]:
+				part(cyl(0.008, 0.095, 0.22, 10), snout, Vector3(side * 0.28, -0.07, 0.02), Vector3(0, 0, -side * 1.9), Vector3.ONE, head)
+		"Vulpița":
+			head.scale *= Vector3(0.95, 1.07, 1.05)
+			part(sph(0.23), hm, Vector3(0.22, 0.34, -0.47), Vector3(0.65, 0.2, -0.3), Vector3(0.74, 1.6, 0.85), d)
+			part(sph(0.14), snout, Vector3(0.28, 0.55, -0.34), Vector3(0.65, 0, -0.3), Vector3(0.8, 1.28, 0.9), d)
+		"Broscu":
+			head.scale *= Vector3(1.17, 0.87, 1.02)
+			for spot in [Vector3(-0.15, 0.14, -0.24), Vector3(0.12, 0.19, -0.22), Vector3(0.04, 0.04, -0.32)]:
+				part(sph(0.065), snout, spot, Vector3.ZERO, Vector3(1, 0.8, 0.52), head, false)
+		"Ursu":
+			d.scale = Vector3(1.18, 1.05, 1.04)
+			for side in [-1, 1]:
+				part(sph(0.13), suit2, Vector3(side * 0.28, 0.5, 0.09), Vector3.ZERO, Vector3(1, 0.65, 1.2), d)
+		"Pingo":
+			head.scale *= Vector3(0.91, 1.12, 0.96)
+			for side in [-1, 1]:
+				part(sph(0.16), hm, Vector3(side * 0.32, 0.39, 0.13), Vector3(0.6, 0, side * 0.24), Vector3(0.48, 1.6, 0.75), d)
+		"Pisi":
+			for side in [-1, 1]:
+				for row in 2:
+					part(cyl(0.004, 0.012, 0.21, 6), hm, Vector3(side * 0.26, -0.09 + row * 0.045, 0.21), Vector3(0, 0, side * (1.42 + row * 0.32)), Vector3.ONE, head, false)
 	if ch["name"] == "Ricu":
 		# aviator goggles pushed up on the forehead
 		var strap := TorusMesh.new()

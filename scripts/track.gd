@@ -45,7 +45,52 @@ func build(d: Dictionary) -> void:
 	_ramps_visual()
 	_decor()
 	_setpieces()
+	_sector_landmarks()
 	_start_arch()
+
+func _sector_landmarks() -> void:
+	var biome: String = def["theme"]
+	var stone := _mat(theme["road"][1], 0.78)
+	var enamel := _mat(theme.get("sun", "ffbc59"), 0.38, 0.22)
+	for sector in [1, 2]:
+		var i := int(N * sector / 3.0)
+		for step in range(int(N / 8)):
+			if not (f_tunnel[i] or f_gap[i] or f_bridge[i]):
+				break
+			i = (i + 1) % N
+		if f_tunnel[i] or f_gap[i] or f_bridge[i]:
+			continue
+		for side in [-1, 1]:
+			var frame := Node3D.new()
+			frame.position = Vector3(px[i] + nx[i] * side * (half + 3.4), py[i], pz[i] + nz[i] * side * (half + 3.4))
+			frame.rotation.y = heading_at(i)
+			add_child(frame)
+			if biome in ["volcano", "ice", "cave"]:
+				for shard in 3:
+					var height := 4.8 - shard * 0.9
+					var x := (shard - 1) * 0.75
+					var stem := _landmark_piece(frame, _cyl(0.59, 0.75, height, 5), stone, Vector3(x, height / 2.0 - 0.3, shard * 0.45))
+					_landmark_piece(stem, _cyl(0.02, 0.59, 1.7, 5), enamel, Vector3.UP * (height / 2.0 + 0.85))
+					stem.rotation.z = x * -0.28
+			elif biome in ["beach", "port", "meadow", "autumn"]:
+				_landmark_piece(frame, _cyl(0.09, 0.17, 6.4), stone, Vector3.UP * 2.8)
+				for flag in 2:
+					var pennant := _landmark_piece(frame, _cyl(0.01, 0.75, 1.65, 3), enamel, Vector3(side * 0.76, 5.55 - flag * 1.1, 0))
+					pennant.rotation.z = -side * 1.48
+					pennant.scale.z = 0.13
+			else:
+				_landmark_piece(frame, _box(2.2, 1.2, 2.2), stone, Vector3.UP * 0.25)
+				_landmark_piece(frame, _cyl(0.65, 0.94, 4.3, 8), stone, Vector3.UP * 2.7)
+				for ring in 3:
+					_landmark_piece(frame, _cyl(0.88, 0.88, 0.2, 8), enamel, Vector3.UP * (3.9 + ring * 0.44))
+
+func _landmark_piece(parent: Node3D, mesh: Mesh, material: Material, pos: Vector3) -> MeshInstance3D:
+	var piece := MeshInstance3D.new()
+	piece.mesh = mesh
+	piece.material_override = material
+	piece.position = pos
+	parent.add_child(piece)
+	return piece
 
 func _mark(arr: PackedByteArray, ranges: Array) -> void:
 	for r in ranges:
@@ -243,6 +288,10 @@ void fragment() {
 	col = mix(col, c3.rgb * (0.6 + lum), smoothstep(0.62, 0.86, n) * 0.35);
 	float worn = exp(-pow((UV.x - 0.5) * 2.6, 2.0));
 	col = mix(col, col * 1.12 + c3.rgb * 0.04, worn * paint);
+	float wander = sin(UV.y * 0.67) * 0.043 + (n - 0.5) * 0.065;
+	float grooves = abs(abs(UV.x - 0.5 - wander) - 0.115);
+	float tread = (1.0 - smoothstep(0.016, 0.059, grooves)) * (0.25 + 0.75 * n);
+	col *= 1.0 - tread * 0.24;
 	float e = smoothstep(0.0, 0.09, UV.x) * smoothstep(1.0, 0.91, UV.x);
 	col *= mix(0.62, 1.0, e);
 	float tun = COLOR.r;
@@ -250,7 +299,7 @@ void fragment() {
 	col *= mix(1.0, 0.6 + 0.9 * pool, tun);
 	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col;
 	ALBEDO = col;
-	ROUGHNESS = rough;
+	ROUGHNESS = clamp(rough - tread * 0.16, 0.2, 1.0);
 	NORMAL_MAP = texture(rnrm, tuv).rgb;
 	NORMAL_MAP_DEPTH = 1.0;
 }
