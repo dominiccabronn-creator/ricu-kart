@@ -452,6 +452,9 @@ const BORDERS := {
 	"port": {"kind": "fence", "wood": "7a5232", "rope": true, "curb": ["d0c2a2", "aa9a7c"]},
 	"autumn": {"kind": "fence", "wood": "6e4a2c", "curb": ["b0a896", "8c8474"]},
 	"cave": {"kind": "stone", "stone": "4e4250", "glow": "33e8ff", "curb": ["5e525c", "403640"]},
+	"swamp": {"kind": "fence", "wood": "5a4028", "rope": true, "curb": ["8e8a6e", "6e6a52"]},
+	"ruins": {"kind": "stone", "stone": "dcbc84", "top": "6aa040", "curb": ["e4d0a8", "c4ac84"]},
+	"meadow": {"kind": "fence", "wood": "eadfcc", "curb": ["e0d4b0", "c0b08c"]},
 }
 
 const KERB_SHADER := """
@@ -928,8 +931,8 @@ func _environment() -> void:
 		env.ssil_intensity = 0.7
 		env.ssr_enabled = true
 		env.ssr_max_steps = 48
-		env.volumetric_fog_enabled = def["theme"] in ["jungle", "volcano", "cave", "autumn"]
-		env.volumetric_fog_density = 0.006 if def["theme"] in ["jungle", "autumn"] else 0.005
+		env.volumetric_fog_enabled = def["theme"] in ["jungle", "volcano", "cave", "autumn", "swamp"]
+		env.volumetric_fog_density = 0.006 if def["theme"] in ["jungle", "autumn", "swamp"] else 0.005
 		env.volumetric_fog_albedo = _col(theme["fog"])
 		env.volumetric_fog_emission = Color(0.5, 0.15, 0.05) if def["theme"] == "volcano" else Color.BLACK
 		env.volumetric_fog_emission_energy = 0.4
@@ -1666,6 +1669,61 @@ func _setpieces() -> void:
 			_city()
 		"port":
 			_port()
+		"ruins":
+			_ruins()
+
+## ancient gateways over the road and broken colonnades beside it
+func _ruins() -> void:
+	var stone := _shader_mat(BORDER_SHADER, {"stone": _col("e0c490"), "top": _col("6aa040"), "top_amt": 0.6, "glow": Color.BLACK,
+		"rough": 0.9, "ice": 0.0, "tex": _ptex(theme["rock_tex"], "diff"), "nrm": _ptex(theme["rock_tex"], "nor")})
+	var col_tf := []
+	var col_c := []
+	var blk_tf := []
+	var blk_c := []
+	var gates := [0.06, 0.29, 0.5, 0.72, 0.88]
+	for f in gates:
+		var i := idx_at(f)
+		if f_tunnel[i] == 1 or f_bridge[i] == 1:
+			continue
+		var w := half + 3.2
+		var yaw := heading_at(i)
+		for s in [-1.0, 1.0]:
+			var p := Vector3(px[i] + nx[i] * s * w, py[i], pz[i] + nz[i] * s * w)
+			col_tf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(1.6, 9.5, 1.6)), p))
+			col_c.append(Color.WHITE)
+			blk_tf.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(2.6, 1.2, 2.6)), p + Vector3(0, 9.6, 0)))
+			blk_c.append(Color(0.95, 0.95, 0.95))
+		var lin := Basis(Vector3.UP, yaw + PI * 0.5).scaled(Vector3(w * 2.0 + 3.0, 1.6, 2.4))
+		blk_tf.append(Transform3D(lin, Vector3(px[i], py[i] + 10.6, pz[i])))
+		blk_c.append(Color(1.0, 0.97, 0.9))
+	# broken colonnades every ~60 m, set back from the road
+	for i in range(30, N, 60):
+		if f_tunnel[i] == 1 or f_bridge[i] == 1:
+			continue
+		var s := 1.0 if (i / 60) % 2 == 0 else -1.0
+		for k in 4:
+			var j := (i + k * 6) % N
+			var lat := s * (half + 9.0)
+			var h := rng.randf_range(2.5, 8.0)
+			var p := Vector3(px[j] + nx[j] * lat, terrain_h(px[j] + nx[j] * lat, pz[j] + nz[j] * lat), pz[j] + nz[j] * lat)
+			col_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.3, h, 1.3)), p))
+			col_c.append(Color.WHITE * rng.randf_range(0.85, 1.05))
+			if k % 2 == 0:
+				blk_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(0.2, 0.5)).scaled(Vector3(1.4, 1.4, 1.4)), p + Vector3(rng.randf_range(-2, 2), 0.3, rng.randf_range(-2, 2))))
+				blk_c.append(Color.WHITE * 0.9)
+	var cm := _cyl(0.5, 0.56, 1.0, 12)
+	var cst := SurfaceTool.new()
+	cst.create_from(cm, 0)
+	var cmesh := ArrayMesh.new()
+	var arr := cm.get_mesh_arrays()
+	for v in range(arr[Mesh.ARRAY_VERTEX].size()):
+		arr[Mesh.ARRAY_VERTEX][v].y += 0.5
+	cmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	cmesh.surface_set_material(0, stone)
+	_multi("rcol", col_tf, true, col_c, cmesh)
+	var bm := _box(1.0, 1.0, 1.0)
+	bm.material = stone
+	_multi("rblk", blk_tf, true, blk_c, bm)
 
 const WINDOW_SHADER := """
 shader_type spatial;

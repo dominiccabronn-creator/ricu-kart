@@ -497,8 +497,8 @@ func _hazards() -> void:
 				d["glow"] = cm
 			"roller":
 				var m: MeshInstance3D = MeshInstance3D.new()
-				if track.def["theme"] == "desert":
-					m.mesh = Nature.mesh("Rock_%d" % (1 + randi() % 5), Color.html("d08050"))
+				if track.def["theme"] in ["desert", "ruins"]:
+					m.mesh = Nature.mesh("Rock_%d" % (1 + randi() % 5), Color.html("d08050" if track.def["theme"] == "desert" else "d8c098"))
 					m.scale = Vector3.ONE * 2.2
 					d["r"] = 1.1
 				else:
@@ -557,30 +557,31 @@ func _update_hazards(dt: float) -> void:
 
 func _weather() -> void:
 	var th: String = track.def["theme"]
-	if th != "autumn" and th != "cave":
+	if not th in ["autumn", "cave", "swamp", "meadow"]:
 		return
+	var falling := th in ["autumn", "meadow"]
 	var p := CPUParticles3D.new()
-	p.amount = 70 if th == "autumn" else 50
+	p.amount = 70 if falling else 50
 	p.lifetime = 6.0
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	p.emission_box_extents = Vector3(22, 6, 22)
 	p.position = Vector3(0, 6, -10)
 	p.local_coords = false
 	var q := QuadMesh.new()
-	q.size = Vector2(0.28, 0.2) if th == "autumn" else Vector2(0.08, 0.08)
+	q.size = Vector2(0.28, 0.2) if th == "autumn" else (Vector2(0.18, 0.15) if th == "meadow" else Vector2(0.08, 0.08))
 	var m := StandardMaterial3D.new()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.8
-	if th == "cave":
+	if not falling:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 		m.emission_enabled = true
-		m.emission = Color(0.4, 0.9, 1.0)
+		m.emission = Color(0.4, 0.9, 1.0) if th == "cave" else Color(0.8, 1.0, 0.3)
 		m.emission_energy_multiplier = 3.0
 	q.material = m
 	p.mesh = q
-	p.gravity = Vector3(0.6, -1.1, 0.2) if th == "autumn" else Vector3(0, 0.15, 0)
+	p.gravity = Vector3(0.6, -1.1, 0.2) if falling else Vector3(0, 0.15, 0)
 	p.initial_velocity_min = 0.2
 	p.initial_velocity_max = 0.8
 	p.angular_velocity_min = -180
@@ -590,10 +591,14 @@ func _weather() -> void:
 	if th == "autumn":
 		gr.colors = PackedColorArray([Color(0.95, 0.4, 0.08), Color(1.0, 0.7, 0.15), Color(0.8, 0.2, 0.06)])
 		gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-		p.color_initial_ramp = gr
+	elif th == "meadow":
+		gr.colors = PackedColorArray([Color(1.0, 0.7, 0.82), Color(1.0, 0.92, 0.95), Color(0.98, 0.55, 0.72)])
+		gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	elif th == "swamp":
+		gr.colors = PackedColorArray([Color(0.85, 1.0, 0.3, 1.0), Color(1.0, 0.85, 0.3, 1.0)])
 	else:
 		gr.colors = PackedColorArray([Color(0.4, 0.9, 1.0, 1.0), Color(0.7, 0.5, 1.0, 1.0)])
-		p.color_initial_ramp = gr
+	p.color_initial_ramp = gr
 	cam.add_child(p)
 
 func _pick(r: int) -> String:

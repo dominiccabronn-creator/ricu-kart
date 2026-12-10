@@ -329,7 +329,7 @@ func show_tracks() -> void:
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 10)
 	scroll.add_child(grid)
-	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0"]
+	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a"]
 	for i in TrackData.TRACKS.size():
 		var td: Dictionary = TrackData.TRACKS[i]
 		var best: float = Game.data["best"].get(str(i), 0.0)
@@ -355,21 +355,33 @@ func show_cups() -> void:
 	var h := UiKit.label("Cupe", 56, Color.html("ffcf3a"), 14)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 24)
+	grid.add_theme_constant_override("v_separation", 12)
+	v.add_child(grid)
+	var ccols := ["e5392b", "c8643c", "8e44c4", "2f9e44"]
 	for ci in Game.CUPS.size():
 		var cup: Dictionary = Game.CUPS[ci]
 		var names := []
 		for ti in cup["tracks"]:
 			names.append(TrackData.TRACKS[ti]["name"])
 		var best = Game.data["cups"].get(str(ci))
-		var b := UiKit.button("%s%s" % [cup["name"], ("  · cel mai bun loc %s" % best) if best else ""], Color.html("e5392b"), 30, 420)
+		var cell := VBoxContainer.new()
+		cell.add_theme_constant_override("separation", 4)
+		grid.add_child(cell)
+		var b := UiKit.button("%s%s" % [cup["name"], ("  · locul %s" % best) if best else ""], Color.html(ccols[ci % ccols.size()]), 26, 540)
 		b.pressed.connect(func():
 			Game.cup_state = {"cup": ci, "race": 0, "points": {}}
 			start_race("cup", cup["tracks"][0]))
-		v.add_child(b)
-		var l := UiKit.label(" · ".join(names), 22, Color.WHITE, 6, false)
+		cell.add_child(b)
+		var l := UiKit.label(" · ".join(names), 19, Color.WHITE, 9, false)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		v.add_child(l)
-		b.grab_focus()
+		l.custom_minimum_size = Vector2(540, 0)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cell.add_child(l)
+		if ci == 0:
+			b.grab_focus()
 	_diff_row(v)
 	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
 	back.pressed.connect(show_chars)
