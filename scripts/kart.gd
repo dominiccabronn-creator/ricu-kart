@@ -52,8 +52,8 @@ var wall_t := 0.0
 var pad_t := 0.0
 var squash := 0.0
 var steer_vis := 0.0
-# player steering feel: input eased in/out and yaw rate with a little inertia
-const PLAYER_TURN := 0.8
+# player steering: only a very short ease so digital inputs (keys) don't snap; tilt passes straight through
+const PLAYER_TURN := 1.0
 var steer_s := 0.0
 var yaw_v := 0.0
 var last_ctl := {}
@@ -118,9 +118,7 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 	var steer: float = c.get("steer", 0.0)
 	var tk := 1.0
 	if is_player:
-		# ease the steering in (3.5/s) and back to centre faster (6/s), like turning a real wheel
-		var back: bool = abs(steer) < abs(steer_s) or signf(steer) != signf(steer_s)
-		steer_s = move_toward(steer_s, steer, (6.0 if back else 3.5) * dt)
+		steer_s = move_toward(steer_s, steer, 16.0 * dt)
 		steer = steer_s
 		tk = PLAYER_TURN
 	steer_vis = lerp(steer_vis, steer, min(1.0, dt * 10.0))
@@ -211,10 +209,7 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 					backfire = 0.0
 					rel_grace = 0.0
 			yaw_t = steer * 1.85 * tk * turn * sf * airk
-		if is_player:
-			yaw_v = lerp(yaw_v, yaw_t, minf(1.0, dt * 12.0))
-		else:
-			yaw_v = yaw_t
+		yaw_v = yaw_t
 		h -= yaw_v * dt
 	if c.get("item", false) and item != "" and roll <= 0.0 and spin <= 0.0:
 		race.use_item(self)
