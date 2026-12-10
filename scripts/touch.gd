@@ -21,7 +21,7 @@ var tilt_raw := 0.0
 var tilt_ok := false
 var u := 1.0
 
-const SENS := [0.48, 0.34, 0.24]  # full lock at roughly 29°, 20°, 14° of tilt
+const SENS := [0.6, 0.425, 0.3]  # full lock at roughly 37°, 25°, 17° of tilt (20% gentler than 0.10)
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -69,13 +69,16 @@ func _process(dt: float) -> void:
 		tilt_ok = true
 		calibrate()
 	var x := g.x / g.length()
-	tilt_raw = lerp(tilt_raw, x, min(1.0, dt * 14.0))
+	# low-pass filter: hand tremor and sensor noise no longer jerk the kart
+	tilt_raw = lerp(tilt_raw, x, min(1.0, dt * 9.0))
 	var d := tilt_raw - tilt_zero
 	if Game.setting("tilt_invert"):
 		d = -d
 	var full: float = SENS[clamp(int(Game.setting("tilt_sens")), 0, 2)]
 	var n: float = clamp(d / full, -1.0, 1.0)
-	steer = 0.0 if abs(n) < 0.06 else sign(n) * (abs(n) - 0.06) / 0.94
+	# soft response curve: small tilts give fine corrections, full tilt still gives full lock
+	var a: float = 0.0 if abs(n) < 0.06 else (abs(n) - 0.06) / 0.94
+	steer = sign(n) * (0.7 * a + 0.3 * a * a)
 	queue_redraw()
 
 func _layout() -> void:

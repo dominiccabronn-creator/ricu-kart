@@ -52,6 +52,10 @@ var wall_t := 0.0
 var pad_t := 0.0
 var squash := 0.0
 var steer_vis := 0.0
+# player steering feel: input eased in/out and yaw rate with a little inertia
+const PLAYER_TURN := 0.8
+var steer_s := 0.0
+var yaw_v := 0.0
 var last_ctl := {}
 # CTR-style power slide: a gauge fills while sliding; tap turbo in the window for up to 3 boosts
 const FILL_T := 0.95
@@ -112,11 +116,20 @@ func _event(ev: String) -> void:
 func step(dt: float, c: Dictionary, tr: Track) -> void:
 	last_ctl = c
 	var steer: float = c.get("steer", 0.0)
+	var tk := 1.0
+	if is_player:
+		# ease the steering in (3.5/s) and back to centre faster (6/s), like turning a real wheel
+		var back: bool = abs(steer) < abs(steer_s) or signf(steer) != signf(steer_s)
+		steer_s = move_toward(steer_s, steer, (6.0 if back else 3.5) * dt)
+		steer = steer_s
+		tk = PLAYER_TURN
 	steer_vis = lerp(steer_vis, steer, min(1.0, dt * 10.0))
+	var yaw_t := 0.0
 	if spin > 0.0:
 		spin -= dt
 		s = max(0.0, s - 42.0 * dt)
 		spin_a += dt * 15.0
+		yaw_v = 0.0
 		dr = 0
 		charge = 0.0
 	else:
@@ -180,7 +193,7 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 								_event("backfire")
 				if tap and slide_n < 3:
 					_slide_tap()
-				h -= dr * (1.25 + 0.8 * steer * dr) * turn * dt * airk
+				yaw_t = dr * (1.25 + 0.8 * tk * steer * dr) * turn * airk
 		else:
 			if not drift_on:
 				dlock = false
@@ -197,7 +210,12 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 					slide_perf = 0
 					backfire = 0.0
 					rel_grace = 0.0
-			h -= steer * 1.85 * turn * sf * dt * airk
+			yaw_t = steer * 1.85 * tk * turn * sf * airk
+		if is_player:
+			yaw_v = lerp(yaw_v, yaw_t, minf(1.0, dt * 12.0))
+		else:
+			yaw_v = yaw_t
+		h -= yaw_v * dt
 	if c.get("item", false) and item != "" and roll <= 0.0 and spin <= 0.0:
 		race.use_item(self)
 	# velocity direction lags heading on low grip (ice) and in the air
