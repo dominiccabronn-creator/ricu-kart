@@ -1012,6 +1012,13 @@ func _camera(dt: float) -> void:
 	shake = max(0.0, shake - dt)
 	cam.position = cam_pos + Vector3(randf_range(-sh, sh), randf_range(-sh, sh), 0)
 	var look := Vector3(player.px + sin(cam_yaw) * 6.0, cam_y + 2.1, player.pz + cos(cam_yaw) * 6.0)
+	# Bias the sightline toward the upcoming bend while retaining manual steering.
+	if player.s > 0.0 and player.spin <= 0.0:
+		var ahead := (player.idx + 8) % track.N
+		var bend := Vector2(track.px[ahead] - track.px[player.idx], track.pz[ahead] - track.pz[player.idx]).normalized()
+		var lateral := bend.dot(Vector2(cos(cam_yaw), -sin(cam_yaw)))
+		var lead := clampf(player.s / Kart.BASE_TOP, 0.0, 1.0) * lateral * 2.8
+		look += Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)) * lead
 	cam.look_at(look, Vector3.UP)
 	cam_roll = lerp(cam_roll, -player.dr * 0.045 - player.steer_vis * 0.02, min(1.0, dt * 4.0))
 	cam.rotate_object_local(Vector3(0, 0, 1), cam_roll)

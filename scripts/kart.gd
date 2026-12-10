@@ -3,6 +3,11 @@ extends Node3D
 ## Arcade kart physics: speed along heading, hop-drift with charge boosts, jumps over crests,
 ## lap tracking along the track samples. Visuals live in KartModel.
 
+const DRIFT_FIRST := 0.8
+const DRIFT_SECOND := 1.7
+const PERFECT_START := 2.35
+const PERFECT_END := 2.9
+
 const G := 34.0
 const BASE_TOP := 30.0
 
@@ -117,12 +122,15 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 		var airk := 1.0 if grounded else 0.45
 		if dr != 0:
 			if not c.get("drift", false) or s < 9.0 or wall_t > 0.3:
-				_release_drift()
+				_release_drift(not c.get("drift", false) and wall_t <= 0.3 and s >= 9.0)
 			else:
 				if grounded:
+					var previous_charge := charge
 					charge += dt
+					if is_player and charge >= PERFECT_START and previous_charge < PERFECT_START:
+						Sfx.play("spark", -2.0, 1.45)
 				h -= dr * (1.25 + 0.8 * steer * dr) * turn * dt * airk
-				if is_player and ((charge > 0.8 and charge - dt <= 0.8) or (charge > 1.7 and charge - dt <= 1.7)):
+				if is_player and ((charge > DRIFT_FIRST and charge - dt <= DRIFT_FIRST) or (charge > DRIFT_SECOND and charge - dt <= DRIFT_SECOND)):
 					Sfx.play("spark", -4.0)
 		else:
 			if not c.get("drift", false):
@@ -163,10 +171,14 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 	if squash > 0.0:
 		squash = max(0.0, squash - dt * 5.0)
 
-func _release_drift() -> void:
-	if charge > 1.7:
+func _release_drift(deliberate: bool) -> void:
+	if deliberate and charge >= PERFECT_START and charge <= PERFECT_END:
+		give_boost(1.65)
+		if is_player:
+			race.hud.toast("DERAPAJ PERFECT!")
+	elif charge > DRIFT_SECOND:
 		give_boost(1.15)
-	elif charge > 0.8:
+	elif charge > DRIFT_FIRST:
 		give_boost(0.65)
 	dr = 0
 	charge = 0.0
@@ -259,6 +271,9 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 		w.rotation.x += wr
 	for w in model.front_wheels:
 		w.rotation.y = steer_vis * 0.45
+	if model.tail_light:
+		var lamp_energy := 3.8 if last_ctl.get("brake", false) else 0.45
+		model.tail_light.emission_energy_multiplier = lamp_energy
 	var fl := boost > 0.0
 	for f in model.flames:
 		f.visible = fl
@@ -269,7 +284,7 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 		model.head.rotation.z = lerp(model.head.rotation.z, steer_vis * 0.25, min(1.0, dt * 6.0))
 		model.head.rotation.y = sin(t * 1.7 + ci) * 0.08
 	if not is_ghost and model.smoke:
-		var lv := 2 if charge > 1.7 else (1 if charge > 0.8 else 0)
+		var lv := 2 if charge > DRIFT_SECOND else (1 if charge > DRIFT_FIRST else 0)
 		model.set_spark_level(lv, dr != 0 and grounded)
 		model.smoke.emitting = (dr != 0 and grounded) or (spin > 0.0) or (wall_t > 0.2)
 		model.fire.emitting = fl

@@ -21,7 +21,7 @@ var map_pts := PackedVector2Array()
 var map_scale := 1.0
 var map_off := Vector2.ZERO
 var roll_i := 0
-var boost_bar: ProgressBar
+var drift_gauge: Control
 var speed_fx: ColorRect
 var speed_amt := 0.0
 
@@ -87,15 +87,22 @@ func build() -> void:
 	map.draw.connect(_draw_map)
 	tl.add_child(map)
 	_prep_map()
+	drift_gauge = Control.new()
+	drift_gauge.custom_minimum_size = Vector2(170, 45)
+	drift_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	drift_gauge.draw.connect(_draw_drift)
+	tl.add_child(drift_gauge)
 	time_l = UiKit.label("0:00.0", 38, Color.WHITE, 9)
 	time_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	time_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	time_l.position = Vector2(-120, 12)
+	time_l.offset_left = -120
+	time_l.offset_top = 12
 	time_l.size = Vector2(240, 50)
 	root.add_child(time_l)
 	var tr := HBoxContainer.new()
 	tr.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	tr.position = Vector2(-330, 14)
+	tr.offset_left = -330
+	tr.offset_top = 14
 	tr.size = Vector2(306, 100)
 	tr.alignment = BoxContainer.ALIGNMENT_END
 	tr.add_theme_constant_override("separation", 14)
@@ -120,7 +127,8 @@ func build() -> void:
 	big_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	big_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	big_l.size = Vector2(900, 200)
-	big_l.position = Vector2(-450, -190)
+	big_l.offset_left = -450
+	big_l.offset_top = -190
 	big_l.pivot_offset = Vector2(450, 100)
 	big_l.modulate.a = 0.0
 	root.add_child(big_l)
@@ -128,14 +136,16 @@ func build() -> void:
 	toast_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	toast_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast_l.size = Vector2(900, 60)
-	toast_l.position = Vector2(-450, 120)
+	toast_l.offset_left = -450
+	toast_l.offset_top = 120
 	toast_l.modulate.a = 0.0
 	root.add_child(toast_l)
 	wrong_l = UiKit.label("DIRECȚIE GREȘITĂ!", 56, Color.html("ff5a3a"), 12)
 	wrong_l.set_anchors_preset(Control.PRESET_CENTER)
 	wrong_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	wrong_l.size = Vector2(900, 80)
-	wrong_l.position = Vector2(-450, -40)
+	wrong_l.offset_left = -450
+	wrong_l.offset_top = -40
 	wrong_l.visible = false
 	root.add_child(wrong_l)
 
@@ -178,6 +188,20 @@ func _draw_map() -> void:
 			map.draw_circle(p, 6.0, Color(0.1, 0.1, 0.1))
 			map.draw_circle(p, 4.5, c)
 
+func _draw_drift() -> void:
+	var charge: float = race.player.charge
+	var perfect := charge >= Kart.PERFECT_START and charge <= Kart.PERFECT_END
+	var ink := Color.html("72ffe0") if perfect else Color.html("ffcd60")
+	var caption := "ELIBEREAZĂ!" if perfect else "DERAPAJ"
+	var width := 160.0
+	drift_gauge.draw_string_outline(UiKit.title_font, Vector2(2, 20), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, 5, Color.BLACK)
+	drift_gauge.draw_string(UiKit.title_font, Vector2(2, 20), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, ink)
+	drift_gauge.draw_rect(Rect2(0, 27, width + 4, 16), Color.html("172330"))
+	drift_gauge.draw_rect(Rect2(2, 29, width * minf(charge / Kart.PERFECT_END, 1.0), 12), ink)
+	for threshold: float in [Kart.DRIFT_FIRST, Kart.DRIFT_SECOND, Kart.PERFECT_START]:
+		var x := 2.0 + width * threshold / Kart.PERFECT_END
+		drift_gauge.draw_line(Vector2(x, 27), Vector2(x, 43), Color.WHITE, 2.0)
+
 func _draw_item() -> void:
 	var c := Vector2(55, 55)
 	var p: Kart = race.player
@@ -202,6 +226,9 @@ func refresh() -> void:
 	speed_amt = lerp(speed_amt, 1.0 if p.boost > 0.0 else 0.0, 0.12)
 	speed_fx.material.set_shader_parameter("amount", speed_amt)
 	speed_fx.visible = speed_amt > 0.02
+	drift_gauge.visible = p.dr != 0 and not p.fin
+	if drift_gauge.visible:
+		drift_gauge.queue_redraw()
 	item_box.queue_redraw()
 	map.queue_redraw()
 

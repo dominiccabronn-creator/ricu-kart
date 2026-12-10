@@ -5,6 +5,7 @@ extends Node3D
 var body: Node3D
 var front_wheels: Array[Node3D] = []
 var all_wheels: Array[Node3D] = []
+var tail_light: StandardMaterial3D
 var flames: Array[MeshInstance3D] = []
 var head: Node3D
 var shield: MeshInstance3D
@@ -252,6 +253,10 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 		core.material_override = emissive(Color(1.0, 0.95, 0.6), 8.0)
 		core.position = Vector3(0, -0.05, 0)
 		fl.add_child(core)
+	if not ghost:
+		tail_light = emissive(Color.html("ff4438"), 0.45)
+		for side in [-1.0, 1.0]:
+			part(box(0.35, 0.075, 0.055), tail_light, Vector3(side * 0.53, 1.18, -1.43), Vector3.ZERO, Vector3.ONE, null, false)
 	# rear wing
 	part(box(1.62, 0.07, 0.44), trim, Vector3(0, 1.22, -1.2), Vector3(0.14, 0, 0))
 	part(box(1.4, 0.05, 0.2), carbon, Vector3(0, 1.08, -1.32), Vector3(0.3, 0, 0))
