@@ -30,6 +30,7 @@ uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float snow = 0.0;
 uniform float wind = 1.0;
+uniform float autumn = 0.0;
 varying vec3 wn;
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -41,6 +42,13 @@ void vertex() {
 void fragment() {
 	vec4 a = texture(albedo_tex, UV);
 	vec3 c = a.rgb * tint.rgb;
+	if (autumn > 0.0) {
+		vec3 o = MODEL_MATRIX[3].xyz;
+		float hh = fract(sin(dot(floor(o.xz), vec2(12.9898, 78.233))) * 43758.5453);
+		vec3 pal = hh < 0.33 ? vec3(0.95, 0.36, 0.08) : (hh < 0.7 ? vec3(1.0, 0.64, 0.12) : vec3(0.82, 0.16, 0.07));
+		float lum = dot(a.rgb, vec3(0.3, 0.59, 0.11));
+		c = mix(c, pal * (0.5 + lum * 1.3), autumn);
+	}
 	float s = smoothstep(0.2, 0.6, abs(wn.y)) * snow;
 	ALBEDO = mix(c, vec3(0.93, 0.96, 1.0), s);
 	ROUGHNESS = 0.8;
@@ -67,8 +75,8 @@ static func _tex(n: String) -> Texture2D:
 			return load(p)
 	return null
 
-static func material(mat_name: String, tint: Color, snow: float) -> ShaderMaterial:
-	var key := "%s|%s|%.2f" % [mat_name, tint.to_html(), snow]
+static func material(mat_name: String, tint: Color, snow: float, autumn := 0.0) -> ShaderMaterial:
+	var key := "%s|%s|%.2f|%.1f" % [mat_name, tint.to_html(), snow, autumn]
 	if _mats.has(key):
 		return _mats[key]
 	var base := mat_name
@@ -89,6 +97,8 @@ static func material(mat_name: String, tint: Color, snow: float) -> ShaderMateri
 		m.set_shader_parameter("wind", 0.4 if base in ["Flowers", "Grass"] else 1.0)
 	m.set_shader_parameter("tint", tint)
 	m.set_shader_parameter("snow", snow)
+	if leaf:
+		m.set_shader_parameter("autumn", autumn)
 	_mats[key] = m
 	return m
 
@@ -102,8 +112,8 @@ static func _collect(n: Node, xf: Transform3D, out: Array) -> void:
 		_collect(c, t, out)
 
 ## Normalised mesh for a model file (without extension), materials themed by tint/snow.
-static func mesh(model: String, tint := Color.WHITE, snow := 0.0) -> ArrayMesh:
-	var key := "%s|%s|%.2f" % [model, tint.to_html(), snow]
+static func mesh(model: String, tint := Color.WHITE, snow := 0.0, autumn := 0.0) -> ArrayMesh:
+	var key := "%s|%s|%.2f|%.1f" % [model, tint.to_html(), snow, autumn]
 	if _cache.has(key):
 		return _cache[key]
 	var path := "res://assets/nature/%s.gltf" % model
@@ -149,6 +159,6 @@ static func mesh(model: String, tint := Color.WHITE, snow := 0.0) -> ArrayMesh:
 			st.append_from(g[0], g[1], norm * (g[2] as Transform3D))
 		var arr := st.commit_to_arrays()
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		out.surface_set_material(out.get_surface_count() - 1, material(mn, tint, snow))
+		out.surface_set_material(out.get_surface_count() - 1, material(mn, tint, snow, autumn))
 	_cache[key] = out
 	return out

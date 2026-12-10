@@ -22,6 +22,11 @@ var env: Environment
 var sun: DirectionalLight3D
 var rng := RandomNumberGenerator.new()
 var grip := 1.0
+var f_tunnel := PackedByteArray()
+var f_bridge := PackedByteArray()
+var f_gap := PackedByteArray()
+var f_carve := PackedByteArray()
+var bridge_style := {}
 
 # ---------------------------------------------------------------- geometry
 func build(d: Dictionary) -> void:
@@ -31,11 +36,54 @@ func build(d: Dictionary) -> void:
 	grip = d.get("grip", 1.0)
 	rng.seed = hash(d["name"])
 	_sample(d["pts"])
+	_flags()
 	_environment()
 	_road()
 	_terrain()
+	_tunnels()
+	_bridges()
+	_ramps_visual()
 	_decor()
+	_setpieces()
 	_start_arch()
+
+func _mark(arr: PackedByteArray, ranges: Array) -> void:
+	for r in ranges:
+		var a := int(round(float(r[0]) * N))
+		var b := int(round(float(r[1]) * N))
+		for i in range(a, b + 1):
+			arr[posmod(i, N)] = 1
+
+func _flags() -> void:
+	for a in [f_tunnel, f_bridge, f_gap, f_carve]:
+		a.resize(N)
+		a.fill(0)
+	_mark(f_tunnel, def.get("tunnels", []))
+	_mark(f_bridge, def.get("bridges", []))
+	_mark(f_gap, def.get("gaps", []))
+	for b in def.get("bridges", []):
+		var a := int(round(float(b[0]) * N))
+		var c := int(round(float(b[1]) * N))
+		for i in range(a, c + 1):
+			bridge_style[posmod(i, N)] = b[2] if b.size() > 2 else "wood"
+			if b.size() > 3 and b[3]:
+				f_carve[posmod(i, N)] = 1
+	for i in N:
+		if f_gap[i]:
+			f_carve[i] = 1
+			f_bridge[i] = 1
+
+func is_gap(i: int) -> bool:
+	return f_gap[posmod(i, N)] == 1
+
+## first solid sample at or after i (used to respawn karts that fell into a gap)
+func next_solid(i: int) -> int:
+	var k := i
+	for n in N:
+		if f_gap[posmod(k, N)] == 0 and f_gap[posmod(k - 3, N)] == 0:
+			return posmod(k + 2, N)
+		k += 1
+	return i
 
 func _cr(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) -> Vector3:
 	var t2 := t * t
@@ -179,6 +227,7 @@ uniform vec4 c1 : source_color;
 uniform vec4 c2 : source_color;
 uniform vec4 c3 : source_color;
 uniform float rough = 0.85;
+uniform vec4 lamp_col : source_color = vec4(1.0, 0.72, 0.38, 1.0);
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
 uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -192,6 +241,10 @@ void fragment() {
 	col *= 1.0 - lane * 0.16;
 	float e = smoothstep(0.0, 0.05, UV.x) * smoothstep(1.0, 0.95, UV.x);
 	col *= mix(0.7, 1.0, e);
+	float tun = COLOR.r;
+	float pool = pow(0.5 + 0.5 * cos(UV.y * 6.28318 * 1.25), 5.0);
+	col *= mix(1.0, 0.6 + 0.9 * pool, tun);
+	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col;
 	ALBEDO = col;
 	ROUGHNESS = rough - lane * 0.1;
 	NORMAL_MAP = texture(rnrm, tuv).rgb;
@@ -246,7 +299,9 @@ uniform vec4 hor : source_color;
 uniform vec4 sun_col : source_color;
 uniform vec4 cloud_col : source_color;
 uniform float cloud_amount = 0.5;
+uniform float stars = 0.0;
 uniform sampler2D cloud_noise : repeat_enable, filter_linear_mipmap;
+float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void sky() {
 	vec3 d = EYEDIR;
 	float h = clamp(d.y, 0.0, 1.0);
@@ -254,6 +309,11 @@ void sky() {
 	if (d.y < 0.0) { col = mix(hor.rgb, hor.rgb * 0.8, clamp(-d.y * 4.0, 0.0, 1.0)); }
 	float sd = max(dot(d, LIGHT0_DIRECTION), 0.0);
 	col += sun_col.rgb * (pow(sd, 900.0) * 10.0 + pow(sd, 10.0) * 0.35 + pow(sd, 3.0) * 0.08);
+	if (stars > 0.0 && d.y > 0.0) {
+		vec3 cell = floor(d * 260.0);
+		float h1 = hash3(cell);
+		col += vec3(0.9, 0.95, 1.0) * step(0.9975, h1) * stars * smoothstep(0.02, 0.3, d.y) * (0.6 + 0.4 * sin(TIME * 2.0 + h1 * 60.0));
+	}
 	if (d.y > 0.01) {
 		vec2 uv = d.xz / (d.y + 0.08) * 0.12 + vec2(TIME * 0.002, TIME * 0.001);
 		float n = texture(cloud_noise, uv).r * 0.65 + texture(cloud_noise, uv * 2.6 + 0.3).r * 0.35;
@@ -330,7 +390,25 @@ func _road() -> void:
 		"c1": _col(theme["road"][0]), "c2": _col(theme["road"][1]), "c3": _col(theme["road"][2]),
 		"rough": 0.45 if def["theme"] == "ice" else 0.85,
 		"ntex": _noise_tex(0.02), "rtex": _ptex(theme["road_tex"], "diff"), "rnrm": _ptex(theme["road_tex"], "nor")})
-	_add_mesh(_ribbon(-half, half, 0.03, 10.0), road_mat, false)
+	var solid := func(i: int) -> bool: return f_gap[i] == 0 and f_gap[(i + 1) % N] == 0
+	var ground_road := func(i: int) -> bool: return solid.call(i) and f_bridge[i] == 0
+	var deck_road := func(i: int) -> bool: return solid.call(i) and f_bridge[i] == 1
+	_add_mesh(_ribbon(-half, half, 0.03, 10.0, false, ground_road, true), road_mat, false)
+	# bridge decks get their own surface (planks / steel / stone)
+	var styles := {}
+	for i in bridge_style:
+		styles[bridge_style[i]] = true
+	for st_name in styles:
+		var tex: String = {"wood": "brown_planks_03", "metal": "metal_plate", "stone": "cobblestone_floor_01"}.get(st_name, "brown_planks_03")
+		var dm := _shader_mat(ROAD_SHADER, {"c1": Color(0.75, 0.7, 0.65), "c2": Color(0.7, 0.65, 0.6), "c3": Color(0.8, 0.75, 0.7), "rough": 0.6 if st_name == "metal" else 0.8,
+			"ntex": _noise_tex(0.02), "rtex": _ptex(tex, "diff"), "rnrm": _ptex(tex, "nor")})
+		var this_style := func(i: int) -> bool: return deck_road.call(i) and bridge_style.get(i, "") == st_name
+		_add_mesh(_ribbon(-half - 1.3, half + 1.3, 0.03, 10.0, false, this_style, true), dm, false)
+		var under := _mat({"wood": "5a3a22", "metal": "3a3f48", "stone": "8a8478"}.get(st_name, "5a3a22"), 0.8)
+		under.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_add_mesh(_ribbon(-half - 1.3, half + 1.3, -0.7, 10.0, false, this_style), under, true)
+		for s in [-1.0, 1.0]:
+			_add_mesh(_skirt(s * (half + 1.3), -0.7, this_style, true), under, true)
 	# curbs
 	var img := Image.create(4, 16, false, Image.FORMAT_RGB8)
 	for y in 16:
@@ -342,7 +420,7 @@ func _road() -> void:
 	cm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	cm.roughness = 0.6
 	for s in [-1.0, 1.0]:
-		_add_mesh(_ribbon(s * half, s * (half + 1.3), 0.06, 3.0, true), cm, false)
+		_add_mesh(_ribbon(s * half, s * (half + 1.3), 0.06, 3.0, true, ground_road), cm, false)
 	# skirts (track sides down to the ground) and walls
 	var sk := StandardMaterial3D.new()
 	sk.albedo_texture = _noise_tex(0.04)
@@ -363,13 +441,17 @@ func _road() -> void:
 	wm.metallic = 0.1
 	for s in [-1.0, 1.0]:
 		var edge: float = s * (half + 1.3)
-		_add_mesh(_skirt(edge, -4.0), sk, true)
-		_add_mesh(_wall(edge, s), wm, true)
+		_add_mesh(_skirt(edge, -4.0, ground_road), sk, true)
+		_add_mesh(_wall(edge, s, solid), wm, true)
 
-func _ribbon(a: float, b: float, dy: float, vs: float, flip := false) -> ArrayMesh:
+func _ribbon(a: float, b: float, dy: float, vs: float, flip := false, keep := Callable(), tunnel_col := false) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var any := false
 	for i in N:
+		if keep.is_valid() and not keep.call(i):
+			continue
+		any = true
 		var j := (i + 1) % N
 		var v0 := i * seg / vs
 		var v1 := (i + 1) * seg / vs
@@ -377,40 +459,55 @@ func _ribbon(a: float, b: float, dy: float, vs: float, flip := false) -> ArrayMe
 		var B := Vector3(px[i] + nx[i] * b, py[i] + dy, pz[i] + nz[i] * b)
 		var C := Vector3(px[j] + nx[j] * a, py[j] + dy, pz[j] + nz[j] * a)
 		var D := Vector3(px[j] + nx[j] * b, py[j] + dy, pz[j] + nz[j] * b)
-		var ua := 0.0
-		var ub := 1.0
-		var tri := [[A, Vector2(ua, v0)], [C, Vector2(ua, v1)], [B, Vector2(ub, v0)], [B, Vector2(ub, v0)], [C, Vector2(ua, v1)], [D, Vector2(ub, v1)]]
+		var street := 1.0 if theme.get("neon", false) else 0.0
+		var ci := Color(max(float(f_tunnel[i]), street), 0, 0)
+		var cj := Color(max(float(f_tunnel[j]), street), 0, 0)
+		var tri := [[A, Vector2(0.0, v0), ci], [C, Vector2(0.0, v1), cj], [B, Vector2(1.0, v0), ci], [B, Vector2(1.0, v0), ci], [C, Vector2(0.0, v1), cj], [D, Vector2(1.0, v1), cj]]
 		var up_ok := (B - A).cross(C - A).y > 0.0
 		if not up_ok:
 			tri = [tri[0], tri[2], tri[1], tri[3], tri[5], tri[4]]
 		for t in tri:
+			if tunnel_col:
+				st.set_color(t[2])
 			st.set_uv(t[1])
 			st.add_vertex(t[0])
+	if not any:
+		return ArrayMesh.new()
 	st.generate_normals()
 	st.generate_tangents()
 	return st.commit()
 
-func _skirt(lat: float, bottom: float) -> ArrayMesh:
+func _skirt(lat: float, bottom: float, keep := Callable(), rel := false) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var any := false
 	for i in N:
+		if keep.is_valid() and not keep.call(i):
+			continue
+		any = true
 		var j := (i + 1) % N
 		var A := Vector3(px[i] + nx[i] * lat, py[i] + 0.05, pz[i] + nz[i] * lat)
 		var C := Vector3(px[j] + nx[j] * lat, py[j] + 0.05, pz[j] + nz[j] * lat)
-		var B := Vector3(A.x, bottom, A.z)
-		var D := Vector3(C.x, bottom, C.z)
+		var B := Vector3(A.x, (py[i] + bottom) if rel else bottom, A.z)
+		var D := Vector3(C.x, (py[j] + bottom) if rel else bottom, C.z)
 		for v in [A, B, C, C, B, D]:
 			st.set_uv(Vector2(0, 0))
 			st.add_vertex(v)
+	if not any:
+		return ArrayMesh.new()
 	st.generate_normals()
 	return st.commit()
 
-func _wall(lat: float, s: float) -> ArrayMesh:
+func _wall(lat: float, s: float, keep := Callable()) -> ArrayMesh:
 	# a rounded barrier: inner face, top, outer face
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var prof := [[0.0, 0.0], [0.0, 0.75], [0.15, 0.95], [0.45, 0.95], [0.6, 0.75], [0.6, -0.3]]
+	var any := false
 	for i in N:
+		if keep.is_valid() and not keep.call(i):
+			continue
+		any = true
 		var j := (i + 1) % N
 		var v0 := i * seg / 8.0
 		var v1 := (i + 1) * seg / 8.0
@@ -427,6 +524,8 @@ func _wall(lat: float, s: float) -> ArrayMesh:
 			for q in quad:
 				st.set_uv(Vector2(0.5, q[1]))
 				st.add_vertex(q[0])
+	if not any:
+		return ArrayMesh.new()
 	st.generate_normals()
 	return st.commit()
 
@@ -447,10 +546,12 @@ var hill_noise := FastNoiseLite.new()
 var hill_amp := 8.0
 
 ## distance from the track edge (metres) on a coarse grid, via bucketed track samples
-func _distance_grid() -> PackedFloat32Array:
+func _distance_grid(only := PackedByteArray()) -> PackedFloat32Array:
 	var buckets := {}
 	var bs := 16.0
 	for i in range(0, N, 2):
+		if not only.is_empty() and only[i] == 0:
+			continue
 		var key := Vector2i(int(floor(px[i] / bs)), int(floor(pz[i] / bs)))
 		if not buckets.has(key):
 			buckets[key] = []
@@ -476,9 +577,10 @@ func _distance_grid() -> PackedFloat32Array:
 			out[gz * (tres + 1) + gx] = min(sqrt(best), 50.0) - half
 	return out
 
-func _height_from(x: float, z: float, dedge: float) -> float:
+func _height_from(x: float, z: float, dedge: float, dcarve := 99.0) -> float:
 	var hn := hill_noise.get_noise_2d(x, z) * 0.5 + 0.5
 	var h := hn * hn * hill_amp * smoothstep(4.0, 34.0, dedge) - 0.06
+	h = lerp(h, -6.0, 1.0 - smoothstep(2.0, 16.0, dcarve))
 	var r := Vector2(x - center.x, z - center.z).length()
 	h = lerp(h, -5.0, smoothstep(radius - 30.0, radius + 6.0, r))
 	return h
@@ -500,16 +602,18 @@ func _terrain() -> void:
 	hill_noise.seed = rng.randi()
 	hill_noise.frequency = 0.012
 	hill_noise.fractal_octaves = 3
-	hill_amp = float({"beach": 7.0, "jungle": 16.0, "volcano": 20.0, "ice": 14.0}[def["theme"]])
+	hill_amp = float(theme.get("hill", 10.0))
 	var ext := radius + 40.0
 	tsize = ext * 2.0 / tres
 	torigin = Vector2(center.x - ext, center.z - ext)
 	var dist := _distance_grid()
+	var has_carve := f_carve.count(1) > 0
+	var dcarve := _distance_grid(f_carve) if has_carve else PackedFloat32Array()
 	tgrid.resize((tres + 1) * (tres + 1))
 	for gz in tres + 1:
 		for gx in tres + 1:
 			var k := gz * (tres + 1) + gx
-			tgrid[k] = _height_from(torigin.x + gx * tsize, torigin.y + gz * tsize, dist[k])
+			tgrid[k] = _height_from(torigin.x + gx * tsize, torigin.y + gz * tsize, dist[k], dcarve[k] if has_carve else 99.0)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for gz in tres + 1:
@@ -526,8 +630,8 @@ func _terrain() -> void:
 				st.add_index(i)
 	st.generate_normals()
 	st.generate_tangents()
-	var sand_c: String = {"beach": "f2dca5", "jungle": "a89068", "volcano": "241c1b", "ice": "dfe9f5"}[def["theme"]]
-	var rock_c: String = {"beach": "a99a86", "jungle": "6f6a5e", "volcano": "3a2f2d", "ice": "a9bccf"}[def["theme"]]
+	var sand_c: String = theme.get("sand_c", "f2dca5")
+	var rock_c: String = theme.get("rock_c", "a99a86")
 	var gm := _shader_mat(GROUND_SHADER, {
 		"c1": _col(theme["ground"][0]), "c2": _col(theme["ground"][1]), "c3": _col(theme["ground"][2]),
 		"sand": _col(sand_c), "rock": _col(rock_c),
@@ -546,6 +650,8 @@ func _terrain() -> void:
 			lm = _shader_mat(LAVA_SHADER, {"hot": _col(theme["liq_col"][0]), "crust": _col(theme["liq_col"][1]), "ntex": _noise_tex(0.02)})
 		"ice":
 			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]), "nrm": _noise_tex(0.03, true, true), "speed": 0.08})
+		"glow":
+			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]) * 2.2, "nrm": _noise_tex(0.03, true, true), "speed": 0.4})
 		_:
 			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]), "nrm": _noise_tex(0.03, true, true), "speed": 1.0})
 	var lq := _add_mesh(liq, lm, false)
@@ -556,9 +662,9 @@ func _environment() -> void:
 	var we := WorldEnvironment.new()
 	env = Environment.new()
 	var sky := Sky.new()
-	var cloud_col: String = {"beach": "ffffff", "jungle": "f4fff4", "volcano": "6e3a34", "ice": "ffffff"}[def["theme"]]
-	var cloud_amt: float = {"beach": 0.42, "jungle": 0.55, "volcano": 0.62, "ice": 0.4}[def["theme"]]
-	var sm := _shader_mat(SKY_SHADER, {"top": _col(theme["sky_top"]), "hor": _col(theme["sky_hor"]), "sun_col": _col(theme["sun"]), "cloud_col": _col(cloud_col), "cloud_amount": cloud_amt, "cloud_noise": _noise_tex(0.012, true, false, 512)})
+	var cloud_col: String = theme.get("cloud_col", "ffffff")
+	var cloud_amt: float = theme.get("cloud_amt", 0.45)
+	var sm := _shader_mat(SKY_SHADER, {"top": _col(theme["sky_top"]), "hor": _col(theme["sky_hor"]), "sun_col": _col(theme["sun"]), "cloud_col": _col(cloud_col), "cloud_amount": cloud_amt, "stars": theme.get("stars", 0.0), "cloud_noise": _noise_tex(0.012, true, false, 512)})
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -576,7 +682,7 @@ func _environment() -> void:
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.fog_enabled = true
 	env.fog_light_color = _col(theme["fog"])
-	env.fog_density = 0.0011 if def["theme"] != "volcano" else 0.0025
+	env.fog_density = theme.get("fog_d", 0.0011)
 	env.fog_sky_affect = 0.08
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.18
@@ -589,8 +695,8 @@ func _environment() -> void:
 		env.ssil_intensity = 0.7
 		env.ssr_enabled = true
 		env.ssr_max_steps = 48
-		env.volumetric_fog_enabled = def["theme"] in ["jungle", "volcano"]
-		env.volumetric_fog_density = 0.006 if def["theme"] == "jungle" else 0.005
+		env.volumetric_fog_enabled = def["theme"] in ["jungle", "volcano", "cave", "autumn"]
+		env.volumetric_fog_density = 0.006 if def["theme"] in ["jungle", "autumn"] else 0.005
 		env.volumetric_fog_albedo = _col(theme["fog"])
 		env.volumetric_fog_emission = Color(0.5, 0.15, 0.05) if def["theme"] == "volcano" else Color.BLACK
 		env.volumetric_fog_emission_energy = 0.4
@@ -599,7 +705,8 @@ func _environment() -> void:
 	sun = DirectionalLight3D.new()
 	sun.light_color = _col(theme["sun"])
 	sun.light_energy = theme["sun_e"]
-	sun.rotation_degrees = Vector3(-52, -35, 0) if def["theme"] != "volcano" else Vector3(-22, 60, 0)
+	var sr: Array = theme.get("sun_rot", [-52, -35])
+	sun.rotation_degrees = Vector3(sr[0], sr[1], 0)
 	sun.shadow_enabled = true
 	var ultra := int(Game.setting("quality")) >= 3
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if ultra else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
@@ -733,6 +840,48 @@ func decor_mesh(kind: String) -> ArrayMesh:
 			return merge(parts, [_mat("ffffff", 0.6), _mat("ff8a1f", 0.6), _mat("222222", 0.5)])
 		"mountain":
 			return merge([[_cone(1.0, 1.0, 8), _tr(Vector3(0, 0.5, 0)), 0]], [_mat(theme["ground"][1], 0.95)], true)
+		"cactus", "cactus_tall":
+			var tall := kind == "cactus_tall"
+			var h := 4.5 if tall else 2.6
+			var parts := [[_cyl(0.32, 0.36, h, 10), _tr(Vector3(0, h / 2, 0)), 0], [_sph(0.32, 10, 6), _tr(Vector3(0, h, 0)), 0]]
+			for a in ([-1.0, 1.0] if tall else [1.0]):
+				var ay := h * (0.45 if a > 0 else 0.6)
+				parts.append([_cyl(0.2, 0.2, 0.7, 8), _tr(Vector3(a * 0.55, ay, 0), Vector3(0, 0, PI / 2)), 0])
+				parts.append([_cyl(0.2, 0.2, 1.3, 8), _tr(Vector3(a * 0.85, ay + 0.6, 0)), 0])
+				parts.append([_sph(0.2, 8, 5), _tr(Vector3(a * 0.85, ay + 1.25, 0)), 0])
+			parts.append([_sph(0.12, 8, 5), _tr(Vector3(0.1, h + 0.3, 0.05)), 1])
+			return merge(parts, [_mat("4f9a3a", 0.7), _mat("ff5a8a", 0.5)])
+		"barrels":
+			var parts := []
+			for k in 3:
+				var p := Vector3(cos(k * 2.1) * 0.7, 0.6, sin(k * 2.1) * 0.7)
+				parts.append([_cyl(0.48, 0.48, 1.2, 12), _tr(p), 0])
+				for r in [-0.35, 0.35]:
+					parts.append([_cyl(0.5, 0.5, 0.08, 12), _tr(p + Vector3(0, r, 0)), 1])
+			return merge(parts, [_mat("8a5a2a", 0.7), _mat("3a3a3a", 0.4, 0.0, 0.8)])
+		"crates":
+			var parts := [[_box(1.2, 1.2, 1.2), _tr(Vector3(0, 0.6, 0)), 0], [_box(1.0, 1.0, 1.0), _tr(Vector3(1.15, 0.5, 0.2), Vector3(0, 0.4, 0)), 0], [_box(1.0, 1.0, 1.0), _tr(Vector3(0.3, 1.7, 0.1), Vector3(0, 0.8, 0)), 0]]
+			return merge(parts, [_mat("b07a42", 0.8)])
+		"mushroom":
+			var parts := []
+			for k in 3:
+				var p := Vector3(cos(k * 2.4) * 0.6, 0, sin(k * 2.4) * 0.6)
+				var hh := 0.6 + k * 0.25
+				parts.append([_cyl(0.12, 0.16, hh, 8), _tr(p + Vector3(0, hh / 2, 0)), 0])
+				parts.append([_sph(0.42 - k * 0.06, 12, 6), _tr(p + Vector3(0, hh, 0), Vector3.ZERO, Vector3(1, 0.55, 1)), 1])
+				for d in 4:
+					parts.append([_sph(0.06, 6, 4), _tr(p + Vector3(cos(d * 1.6) * 0.2, hh + 0.17, sin(d * 1.6) * 0.2)), 0])
+			return merge(parts, [_mat("f4efe0", 0.7), _mat("d8341a", 0.45)])
+		"logs":
+			var parts := []
+			for k in 3:
+				parts.append([_cyl(0.35, 0.35, 3.2, 10), _tr(Vector3(0, 0.35 + (0.6 if k == 2 else 0.0), (k - 1) * 0.72 if k < 2 else 0.0), Vector3(0, 0, PI / 2)), 0])
+			return merge(parts, [_mat("6b4a2a", 0.85)])
+		"cavecrystal":
+			var parts := []
+			for k in 6:
+				parts.append([_cyl(0.001, 0.3 + k * 0.06, 1.4 + k * 0.5, 6), _tr(Vector3(cos(k * 1.1) * 0.5, 0.7 + k * 0.25, sin(k * 1.1) * 0.5), Vector3(cos(k) * 0.35, 0, sin(k) * 0.35)), k % 2])
+			return merge(parts, [_mat("5ad8ff", 0.15, 3.0), _mat("b05aff", 0.15, 3.0)], true)
 		"cloud":
 			var parts := []
 			for k in 5:
@@ -766,7 +915,7 @@ func _decor() -> void:
 	var rtint := _col(theme["rock_tint"])
 	var snow: float = theme["snow"]
 	var place := {}
-	var extras: Array = EXTRAS[def["theme"]]
+	var extras: Array = theme.get("extras", [])
 	var trees: Array = theme["trees"]
 	var bushes: Array = theme["bushes"]
 	var rocks: Array = theme["rocks"]
@@ -792,9 +941,9 @@ func _decor() -> void:
 				add.call(trees[rng.randi() % trees.size()], x, z, rng.randf_range(th[0], th[1]))
 			elif r < 0.68 and not bushes.is_empty():
 				add.call(bushes[rng.randi() % bushes.size()], x, z, rng.randf_range(1.1, 2.2))
-			elif r < 0.9 or extras.is_empty():
+			elif (r < 0.9 or extras.is_empty()) and not rocks.is_empty():
 				add.call(rocks[rng.randi() % rocks.size()], x, z, rng.randf_range(1.0, 3.2), rng.randf_range(0.8, 1.5))
-			else:
+			elif not extras.is_empty():
 				var k: String = extras[rng.randi() % extras.size()]
 				if not place.has("x_" + k):
 					place["x_" + k] = []
@@ -814,14 +963,14 @@ func _decor() -> void:
 			_multi(model.substr(2), place[model])
 		else:
 			var is_rock: bool = model.begins_with("Rock")
-			var m := Nature.mesh(model, rtint if is_rock else tint, snow)
+			var m := Nature.mesh(model, rtint if is_rock else tint, snow, 0.0 if is_rock else float(theme.get("autumn", 0.0)))
 			if m:
 				_multi(model, place[model], true, [], m)
 	_grass()
 	_trackside()
 	# background mountains: huge stylised rocks with snow caps where it fits
 	var mts := {}
-	var mt_snow := 1.0 if def["theme"] == "ice" else (0.45 if def["theme"] == "beach" else 0.0)
+	var mt_snow: float = theme.get("mtn_snow", 0.0)
 	for k in 34:
 		var a := k / 34.0 * TAU + rng.randf() * 0.15
 		var r := radius + rng.randf_range(60, 150)
@@ -831,7 +980,7 @@ func _decor() -> void:
 		if not mts.has(model):
 			mts[model] = []
 		mts[model].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(h * w, h, h * w * rng.randf_range(0.8, 1.2))), center + Vector3(cos(a) * r, -3.0, sin(a) * r)))
-	var mtint := {"beach": "c8d8b8", "jungle": "9fbf8f", "volcano": "3a2c2a", "ice": "c8d8ea"}[def["theme"]] as String
+	var mtint: String = theme.get("mtn_tint", "c8d8b8")
 	for model in mts:
 		var m := Nature.mesh(model, _col(mtint), mt_snow)
 		if m:
@@ -901,7 +1050,7 @@ func _grass() -> void:
 					place[model] = []
 				place[model].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * h), Vector3(x, y - 0.03, z)))
 		for model in place:
-			var m := Nature.mesh(model, _col(theme["tint"]), 0.0)
+			var m := Nature.mesh(model, _col(theme["tint"]), 0.0, float(theme.get("autumn", 0.0)))
 			if m:
 				_multi(model, place[model], false, [], m)
 		return
@@ -1024,7 +1173,7 @@ func _trackside() -> void:
 	flag.material = fm
 	_multi("flag", flag_tf, true, flag_col, flag)
 	# glowing torches for jungle temples and the volcano
-	if def["theme"] in ["jungle", "volcano"]:
+	if theme.get("torches", false):
 		var tt := []
 		var ft := []
 		for i in range(12, N, 30):
@@ -1040,7 +1189,7 @@ func _trackside() -> void:
 		fl.material = _mat("ff9a2a", 0.5, 6.0)
 		_multi("fire", ft, false, [], fl)
 	# two extra themed arches around the lap
-	var arch_cols: Array = {"beach": ["2f7de0", "ffcf3a"], "jungle": ["6e8f3a", "ffcf3a"], "volcano": ["ff5a10", "2a2a2a"], "ice": ["2f7de0", "ffffff"]}[def["theme"]]
+	var arch_cols: Array = theme.get("arch", ["2f7de0", "ffcf3a"])
 	_arch(int(N * 0.34), arch_cols[0], def["name"].to_upper())
 	_arch(int(N * 0.67), arch_cols[1], "RICU KART")
 
@@ -1127,3 +1276,341 @@ func _start_arch() -> void:
 
 func pad_material() -> ShaderMaterial:
 	return _shader_mat(PAD_SHADER)
+
+# ---------------------------------------------------------------- tunnels, bridges, ramps
+func _ranges(key: String) -> Array:
+	var out := []
+	for r in def.get(key, []):
+		out.append([posmod(int(round(float(r[0]) * N)), N), posmod(int(round(float(r[1]) * N)), N)])
+	return out
+
+func _tunnels() -> void:
+	var tr_list := _ranges("tunnels")
+	if tr_list.is_empty():
+		return
+	var rock := StandardMaterial3D.new()
+	rock.albedo_texture = _ptex(theme["rock_tex"], "diff")
+	rock.normal_enabled = true
+	rock.normal_texture = _ptex(theme["rock_tex"], "nor")
+	rock.uv1_triplanar = true
+	rock.uv1_scale = Vector3(0.12, 0.12, 0.12)
+	rock.albedo_color = _col(theme["rock_tint"])
+	rock.roughness = 0.95
+	rock.emission_enabled = true
+	rock.emission = _col(theme["rock_tint"]) * 0.12
+	rock.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var W := half + 1.9
+	var H := 8.5
+	var segs := 14
+	var lamp_tf := []
+	var beam_tf := []
+	var crystal_tf := []
+	var cover := {}
+	for r in tr_list:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var i: int = r[0]
+		while i != r[1]:
+			var j := (i + 1) % N
+			for k in segs:
+				var a0 := PI * k / segs
+				var a1 := PI * (k + 1) / segs
+				var pa0 := Vector3(px[i] + nx[i] * W * cos(a0), py[i] - 0.3 + H * sin(a0), pz[i] + nz[i] * W * cos(a0))
+				var pa1 := Vector3(px[i] + nx[i] * W * cos(a1), py[i] - 0.3 + H * sin(a1), pz[i] + nz[i] * W * cos(a1))
+				var pb0 := Vector3(px[j] + nx[j] * W * cos(a0), py[j] - 0.3 + H * sin(a0), pz[j] + nz[j] * W * cos(a0))
+				var pb1 := Vector3(px[j] + nx[j] * W * cos(a1), py[j] - 0.3 + H * sin(a1), pz[j] + nz[j] * W * cos(a1))
+				for v in [pa0, pb0, pa1, pa1, pb0, pb1]:
+					st.add_vertex(v)
+			if i % 8 == 0:
+				lamp_tf.append(Transform3D(Basis(Vector3.UP, heading_at(i)), Vector3(px[i], py[i] + H - 0.6, pz[i])))
+			if def["theme"] == "cave" and i % 10 == 0:
+				beam_tf.append(Transform3D(Basis(Vector3.UP, heading_at(i)), Vector3(px[i], py[i], pz[i])))
+				if rng.randf() < 0.7:
+					var s := -1.0 if rng.randf() < 0.5 else 1.0
+					crystal_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).rotated(Vector3(tx[i], 0, tz[i]), s * 0.6).scaled(Vector3.ONE * rng.randf_range(0.7, 1.2)), Vector3(px[i] + nx[i] * s * (W - 0.8), py[i] - 0.2, pz[i] + nz[i] * s * (W - 0.8))))
+			if i % 14 == 0:
+				var key := "Rock_%d" % (1 + rng.randi() % 5)
+				if not cover.has(key):
+					cover[key] = []
+				var sc := rng.randf_range(11.0, 16.0)
+				cover[key].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc * 1.3, sc, sc * 1.3)), Vector3(px[i], py[i] + H * 0.35, pz[i])))
+			i = j
+		st.generate_normals()
+		var mi := _add_mesh(st.commit(), rock, true)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		# portal frames at both ends
+		for e in [r[0], r[1]]:
+			var fr := MeshInstance3D.new()
+			var tor := TorusMesh.new()
+			tor.inner_radius = W
+			tor.outer_radius = W + 1.6
+			tor.rings = 32
+			tor.ring_segments = 8
+			fr.mesh = tor
+			fr.material_override = _mat(theme["arch"][0], 0.5, 0.6 if theme.get("neon", false) else 0.0)
+			fr.position = Vector3(px[e], py[e] - 0.3, pz[e])
+			fr.rotation = Vector3(PI / 2, atan2(tx[e], tz[e]), 0)
+			fr.scale = Vector3(1, 1, H / W)
+			add_child(fr)
+	var lamp := _box(0.6, 0.18, 2.4)
+	lamp.material = _mat("ffd890", 0.4, 5.0)
+	_multi("tlamp", lamp_tf, false, [], lamp)
+	if not beam_tf.is_empty():
+		var parts := []
+		for s in [-1.0, 1.0]:
+			parts.append([_box(0.4, 7.4, 0.4), _tr(Vector3(s * (W - 0.9), 3.4, 0)), 0])
+		parts.append([_box(W * 2.0 - 1.0, 0.45, 0.45), _tr(Vector3(0, 7.2, 0)), 0])
+		_multi("beam", beam_tf, true, [], merge(parts, [_mat("6b4a2a", 0.85)]))
+		_multi("cavecrystal", crystal_tf, false)
+	if def["theme"] != "city":
+		for key in cover:
+			var m := Nature.mesh(key, _col(theme.get("mtn_tint", "8a8070")), theme.get("mtn_snow", 0.0))
+			if m:
+				_multi(key, cover[key], true, [], m)
+
+func _bridges() -> void:
+	var piers := []
+	var style := ""
+	for i in range(0, N, 9):
+		if f_bridge[i] == 0 or f_gap[i] == 1:
+			continue
+		style = bridge_style.get(i, "wood")
+		for s in [-1.0, 1.0]:
+			var lat: float = s * (half - 0.5)
+			var x := px[i] + nx[i] * lat
+			var z := pz[i] + nz[i] * lat
+			var bottom := -6.0
+			var top := py[i] - 0.6
+			var h := top - bottom
+			if h < 0.5:
+				continue
+			piers.append(Transform3D(Basis(Vector3.UP, heading_at(i)).scaled(Vector3(1, h, 1)), Vector3(x, bottom + h * 0.5, z)))
+	if piers.is_empty():
+		return
+	var pm: Mesh
+	match style:
+		"metal":
+			pm = _box(0.9, 1.0, 0.9)
+			pm.material = _mat("4a5260", 0.35, 0.0, 0.8)
+		"stone":
+			pm = _box(1.6, 1.0, 2.2)
+			pm.material = _mat("9a948a", 0.9)
+		_:
+			pm = _cyl(0.38, 0.42, 1.0, 10)
+			pm.material = _mat("6b4a2a", 0.85)
+	_multi("pier", piers, true, [], pm)
+
+func _ramps_visual() -> void:
+	var img := Image.create(16, 16, false, Image.FORMAT_RGB8)
+	for y in 16:
+		for x in 16:
+			img.set_pixel(x, y, Color(1, 0.8, 0.15) if ((x + y) / 4) % 2 == 0 else Color(0.12, 0.12, 0.12))
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.uv1_scale = Vector3(3, 1, 1)
+	m.roughness = 0.5
+	m.emission_enabled = true
+	m.emission = Color(1, 0.7, 0.1)
+	m.emission_energy_multiplier = 0.15
+	for r in def.get("ramps", []):
+		var i := idx_at(r[0])
+		var w: float = min(float(r[2]), half * 2.0)
+		var mi := MeshInstance3D.new()
+		mi.mesh = _box(w, 0.25, 4.6)
+		mi.material_override = m
+		var p := pos_at(i, r[1], 0.55)
+		mi.position = p
+		mi.rotation = Vector3(-0.24 - atan(slope(i)), heading_at(i), 0)
+		add_child(mi)
+
+# ---------------------------------------------------------------- theme set pieces
+func _setpieces() -> void:
+	match def["theme"]:
+		"city":
+			_city()
+		"port":
+			_port()
+
+const WINDOW_SHADER := """
+shader_type spatial;
+uniform vec4 base : source_color;
+uniform vec4 lit_a : source_color;
+uniform vec4 lit_b : source_color;
+varying vec3 wp;
+varying vec3 wn;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz); }
+void fragment() {
+	float side = 1.0 - step(0.9, abs(wn.y));
+	float u = (abs(wn.x) > abs(wn.z)) ? wp.z : wp.x;
+	vec2 cell = vec2(floor(u / 2.4), floor(wp.y / 3.0));
+	vec2 f = vec2(fract(u / 2.4), fract(wp.y / 3.0));
+	float win = step(0.18, f.x) * step(f.x, 0.82) * step(0.25, f.y) * step(f.y, 0.8) * side;
+	float h = hash(cell + floor(wp.xz * 0.01) * 17.0);
+	float lit = step(0.45, h) * win;
+	vec3 lc = mix(lit_a.rgb, lit_b.rgb, step(0.8, h));
+	ALBEDO = mix(base.rgb, vec3(0.05, 0.06, 0.1), win);
+	ROUGHNESS = mix(0.8, 0.1, win);
+	METALLIC = win * 0.5;
+	EMISSION = lc * lit * 2.6;
+}
+"""
+
+func _city() -> void:
+	var tf := []
+	var neon := []
+	var used := []
+	for i in range(0, N, 7):
+		for s in [-1.0, 1.0]:
+			var d: float = s * rng.randf_range(half + 9.0, half + 26.0)
+			var x := px[i] + nx[i] * d
+			var z := pz[i] + nz[i] * d
+			var w := rng.randf_range(9.0, 16.0)
+			var dd := rng.randf_range(9.0, 16.0)
+			if not off_track(x, z, half + 3.0 + max(w, dd) * 0.75):
+				continue
+			var ok := true
+			for u in used:
+				if Vector2(x, z).distance_to(u) < 14.0:
+					ok = false
+					break
+			if not ok:
+				continue
+			used.append(Vector2(x, z))
+			var h := rng.randf_range(14.0, 52.0)
+			tf.append(Transform3D(Basis(Vector3.UP, heading_at(i)).scaled(Vector3(w, h, dd)), Vector3(x, h * 0.5 - 0.1, z)))
+			if rng.randf() < 0.35:
+				neon.append([Vector3(x, h + 2.5, z), heading_at(i)])
+	var bm := _box(1, 1, 1)
+	bm.material = _shader_mat(WINDOW_SHADER, {"base": Color(0.32, 0.34, 0.42), "lit_a": Color(1.0, 0.82, 0.5), "lit_b": Color(0.4, 0.8, 1.0)})
+	_multi("building", tf, true, [], bm)
+	var words := ["RICU", "TURBO", "FRUCTE", "KART", "NITRO", "VITEZĂ", "NEON"]
+	var cols := [Color(3, 0.4, 2.2), Color(0.4, 2.6, 3), Color(3, 2.2, 0.3), Color(0.5, 3, 0.8)]
+	for n in neon:
+		var lb := Label3D.new()
+		lb.text = words[rng.randi() % words.size()]
+		lb.font = Game.title_font
+		lb.font_size = 200
+		lb.pixel_size = 0.02
+		lb.outline_size = 0
+		lb.modulate = cols[rng.randi() % cols.size()]
+		lb.shaded = false
+		lb.position = n[0]
+		lb.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+		add_child(lb)
+	# street lamps and neon arches
+	var poles := []
+	var heads := []
+	for i in range(4, N, 16):
+		if f_tunnel[i] or f_bridge[i]:
+			continue
+		for s in [-1.0, 1.0]:
+			var lat: float = s * (half + 2.6)
+			var p := Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat)
+			poles.append(Transform3D(Basis.IDENTITY, p + Vector3(0, 3.5, 0)))
+			heads.append(Transform3D(Basis(Vector3.UP, heading_at(i)), p + Vector3(-nx[i] * s * 1.1, 7.0, -nz[i] * s * 1.1)))
+	var pole := _cyl(0.1, 0.14, 7.0, 8)
+	pole.material = _mat("2a2e36", 0.4, 0.0, 0.8)
+	_multi("cpole", poles, true, [], pole)
+	var head := _box(0.6, 0.25, 2.4)
+	head.material = _mat("e8f0ff", 0.3, 6.0)
+	_multi("chead", heads, false, [], head)
+	for k in 5:
+		var i := int(N * (0.1 + k * 0.19)) % N
+		if f_tunnel[i] or f_bridge[i]:
+			continue
+		var ring := MeshInstance3D.new()
+		var tor := TorusMesh.new()
+		tor.inner_radius = half + 1.8
+		tor.outer_radius = half + 2.3
+		tor.rings = 48
+		ring.mesh = tor
+		var c: Color = cols[k % cols.size()]
+		var mt := StandardMaterial3D.new()
+		mt.albedo_color = c / 3.0
+		mt.emission_enabled = true
+		mt.emission = c / 3.0
+		mt.emission_energy_multiplier = 4.0
+		mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring.material_override = mt
+		ring.position = Vector3(px[i], py[i], pz[i])
+		ring.rotation = Vector3(PI / 2, atan2(tx[i], tz[i]), 0)
+		ring.scale = Vector3(1, 1, 0.7)
+		add_child(ring)
+
+func _ship(p: Vector3, yaw: float, sc: float) -> void:
+	var n := Node3D.new()
+	n.position = p
+	n.rotation.y = yaw
+	n.scale = Vector3.ONE * sc
+	add_child(n)
+	var hull_m := _mat("6b3f1f", 0.7)
+	var hull := MeshInstance3D.new()
+	hull.mesh = KartModel.loft([[-6.0, 2.0, -1.5, 2.2], [-3.0, 2.6, -2.0, 1.8], [2.0, 2.4, -2.0, 1.8], [5.0, 1.4, -1.2, 2.0], [7.0, 0.2, 0.4, 2.4]], 16, 2.2)
+	hull.material_override = hull_m
+	n.add_child(hull)
+	var deck := MeshInstance3D.new()
+	deck.mesh = _box(4.2, 0.2, 10.0)
+	deck.material_override = _mat("b08a5a", 0.8)
+	deck.position = Vector3(0, 1.8, -0.5)
+	n.add_child(deck)
+	var sail_m := _mat("f4eee0", 0.9)
+	sail_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for m in [[-2.5, 11.0], [2.0, 13.0]]:
+		var mast := MeshInstance3D.new()
+		mast.mesh = _cyl(0.18, 0.25, m[1], 8)
+		mast.material_override = _mat("5a3a1a", 0.8)
+		mast.position = Vector3(0, 1.8 + m[1] * 0.5, m[0])
+		n.add_child(mast)
+		var sail := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(5.0, m[1] * 0.55)
+		sail.mesh = q
+		sail.material_override = sail_m
+		sail.position = Vector3(0, 1.8 + m[1] * 0.55, m[0] + 0.3)
+		sail.rotation.y = PI / 2
+		n.add_child(sail)
+	var flag := MeshInstance3D.new()
+	flag.mesh = _box(0.05, 0.9, 1.6)
+	flag.material_override = _mat("1a1a1a", 0.6)
+	flag.position = Vector3(0, 15.2, 2.9)
+	n.add_child(flag)
+
+func _port() -> void:
+	# ships anchored offshore, a lighthouse and wooden piers
+	for k in 5:
+		var a := k / 5.0 * TAU + rng.randf() * 0.4
+		var r := radius + rng.randf_range(4.0, 30.0)
+		_ship(center + Vector3(cos(a) * r, -1.9, sin(a) * r), rng.randf() * TAU, rng.randf_range(1.2, 1.8))
+	var best := Vector3.ZERO
+	var bd := -1.0
+	for k in 40:
+		var a := rng.randf() * TAU
+		var r := radius - 18.0
+		var p := center + Vector3(cos(a) * r, 0, sin(a) * r)
+		if off_track(p.x, p.z, half + 20.0):
+			var dmin := 1e9
+			for i in range(0, N, 6):
+				dmin = min(dmin, Vector2(p.x - px[i], p.z - pz[i]).length())
+			if dmin > bd:
+				bd = dmin
+				best = p
+	var lh := Node3D.new()
+	lh.position = Vector3(best.x, terrain_h(best.x, best.z) - 0.2, best.z)
+	add_child(lh)
+	for k in 6:
+		var ring := MeshInstance3D.new()
+		ring.mesh = _cyl(2.2 - k * 0.18, 2.4 - k * 0.18, 3.0, 20)
+		ring.material_override = _mat("e8392b" if k % 2 == 0 else "f4f4f4", 0.6)
+		ring.position.y = 1.5 + k * 3.0
+		lh.add_child(ring)
+	var lamp := MeshInstance3D.new()
+	lamp.mesh = _sph(1.3, 16, 10)
+	lamp.material_override = _mat("fff2b0", 0.3, 6.0)
+	lamp.position.y = 19.6
+	lh.add_child(lamp)
+	var roof := MeshInstance3D.new()
+	roof.mesh = _cone(1.8, 1.8, 16)
+	roof.material_override = _mat("2a2a2a", 0.5)
+	roof.position.y = 21.6
+	lh.add_child(roof)

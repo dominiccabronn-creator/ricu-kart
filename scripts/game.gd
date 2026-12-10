@@ -14,6 +14,8 @@ const CHARS := [
 
 const CUPS := [
 	{"name": "Cupa Fructului", "tracks": [0, 1, 2, 3]},
+	{"name": "Cupa Aventurii", "tracks": [4, 6, 7, 8]},
+	{"name": "Cupa Campionilor", "tracks": [5, 1, 8, 4]},
 ]
 const POINTS := [10, 8, 6, 4, 2, 1]
 const DIFF_NAMES := ["Ușor", "Normal", "Greu"]

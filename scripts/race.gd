@@ -45,6 +45,8 @@ var box_mat: StandardMaterial3D
 var lap_times := []
 var started := false
 var autopilot := false
+var ramps := []
+var hazards := []
 
 func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, grid_order := []) -> void:
 	mode = m
@@ -55,6 +57,7 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 	add_child(track)
 	track.build(TrackData.TRACKS[ti])
 	_pickups()
+	_hazards()
 	var order := []
 	if mode == "trial":
 		order = [char_index]
@@ -105,6 +108,7 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 	touch = TouchControls.new()
 	hud.add_child(touch)
 	hud.build()
+	_weather()
 	Sfx.play_music(TrackData.TRACKS[ti]["music"])
 	started = true
 
@@ -212,8 +216,11 @@ func _physics_process(dt: float) -> void:
 				k.rb = 1.0 + clamp((player.prog - k.prog) / 500.0, -0.12, 0.07)
 			var c: Dictionary = _player_ctl() if (k.is_player and not k.fin and not autopilot) else _ai_ctl(k, dt)
 			k.step(dt, c, track)
+			if k.py < track.py[k.idx] - 5.0:
+				_respawn(k)
 			_pickup_checks(k)
 		_collide()
+		_update_hazards(dt)
 		_update_weapons(dt)
 		_rank()
 		if fin_t > 0.0:
@@ -309,6 +316,12 @@ func _ai_ctl(k: Kart, dt: float) -> Dictionary:
 	return c
 
 func _pickup_checks(k: Kart) -> void:
+	for r in ramps:
+		var dr_: int = posmod(k.idx - r["i"] + track.N / 2, track.N) - track.N / 2
+		if dr_ >= 0 and dr_ <= 3 and k.grounded and abs(k.lat - r["lat"]) < r["w"] * 0.5 + 0.3 and k.s > 4.0 and k.spin <= 0.0:
+			k.vy = 13.5 if r["w"] >= 10.0 else 11.0
+			k.grounded = false
+			k.give_boost(0.5 if r["w"] >= 10.0 else 0.35)
 	for pd in pads:
 		var di: int = posmod(k.idx - pd["i"] + track.N / 2, track.N) - track.N / 2
 		if abs(di) < 4 and abs(k.lat - pd["lat"]) < 2.1 and k.pad_t <= 0.0 and k.grounded:
@@ -334,6 +347,249 @@ func _pickup_checks(k: Kart) -> void:
 				k.fruit += 1
 			if k.is_player:
 				Sfx.play("fruit", -3.0, 1.0 + k.fruit * 0.03)
+
+func _respawn(k: Kart) -> void:
+	var i := track.next_solid(k.idx)
+	k.idx = i
+	k.px = track.px[i]
+	k.pz = track.pz[i]
+	k.py = track.py[i] + 0.5
+	k.h = track.heading_at(i)
+	k.vdir = k.h
+	k.s = 14.0
+	k.vy = 0.0
+	k.grounded = false
+	k.dr = 0
+	k.charge = 0.0
+	k.invuln = 1.5
+	k.prog = k.lap * track.N + i
+	if k.is_player:
+		hud.toast("Hopa! Înapoi pe pistă")
+		Sfx.play("drop")
+		shake = 0.3
+		_snap_cam()
+
+func _hazards() -> void:
+	for r in TrackData.TRACKS[track_index].get("ramps", []):
+		ramps.append({"i": track.idx_at(r[0]), "lat": float(r[1]), "w": float(r[2])})
+	for hz in TrackData.TRACKS[track_index].get("hazards", []):
+		var i := track.idx_at(hz["f"])
+		var base := track.pos_at(i, 0.0)
+		var th := track.heading_at(i)
+		var right := Vector3(cos(th), 0, -sin(th))
+		var root := Node3D.new()
+		root.position = base
+		root.rotation.y = th
+		add_child(root)
+		var d := {"t": hz["t"], "root": root, "base": base, "right": right, "ph": randf() * TAU, "i": i}
+		match hz["t"]:
+			"pendulum":
+				var H := 11.0
+				var post_m := KartModel.m(Color(0.25, 0.27, 0.32), 0.4, 0.7)
+				for s in [-1.0, 1.0]:
+					var post := MeshInstance3D.new()
+					post.mesh = KartModel.box(0.6, H, 0.6)
+					post.material_override = post_m
+					post.position = Vector3(s * (track.half + 1.9), H * 0.5, 0)
+					root.add_child(post)
+				var bar := MeshInstance3D.new()
+				bar.mesh = KartModel.box((track.half + 1.9) * 2.0 + 0.6, 0.7, 0.7)
+				bar.material_override = KartModel.m(Color(1.0, 0.75, 0.1), 0.4, 0.3)
+				bar.position.y = H
+				root.add_child(bar)
+				var piv := Node3D.new()
+				piv.position.y = H
+				root.add_child(piv)
+				var L := 8.0
+				var arm := MeshInstance3D.new()
+				arm.mesh = KartModel.cyl(0.09, 0.09, L, 8)
+				arm.material_override = post_m
+				arm.position.y = -L * 0.5
+				piv.add_child(arm)
+				var ball := MeshInstance3D.new()
+				if hz.get("log", false):
+					ball.mesh = KartModel.cyl(0.75, 0.75, 3.4, 14)
+					ball.material_override = KartModel.m(Color(0.45, 0.3, 0.17), 0.85)
+					ball.rotation.x = PI / 2
+				else:
+					ball.mesh = KartModel.sph(1.15, 20, 12)
+					ball.material_override = KartModel.m(Color(0.15, 0.15, 0.17), 0.3, 0.9)
+					for k2 in 8:
+						var sp := MeshInstance3D.new()
+						sp.mesh = KartModel.cyl(0.001, 0.22, 0.7, 8)
+						sp.material_override = KartModel.m(Color(0.8, 0.8, 0.85), 0.2, 1.0)
+						var dir := Vector3(cos(k2 * 0.8), sin(k2 * 2.3) * 0.6, sin(k2 * 0.8)).normalized()
+						sp.position = dir * 1.15
+						sp.look_at_from_position(dir * 1.15, dir * 3.0, Vector3.UP if abs(dir.y) < 0.9 else Vector3.RIGHT)
+						sp.rotate_object_local(Vector3.RIGHT, -PI / 2)
+						ball.add_child(sp)
+				ball.position.y = -L
+				piv.add_child(ball)
+				d["piv"] = piv
+				d["L"] = L
+				d["H"] = H
+			"geyser":
+				var lat: float = hz.get("lat", 0.0)
+				var p := track.pos_at(i, lat)
+				d["p"] = p
+				var hot: bool = track.def["theme"] in ["desert", "volcano"]
+				var c := Color(1.0, 0.5, 0.15) if hot else Color(0.5, 0.9, 1.0)
+				var vent := MeshInstance3D.new()
+				var tor := TorusMesh.new()
+				tor.inner_radius = 1.2
+				tor.outer_radius = 1.7
+				vent.mesh = tor
+				vent.material_override = KartModel.m(Color(0.25, 0.22, 0.22), 0.8)
+				vent.position = p + Vector3(0, 0.05, 0)
+				add_child(vent)
+				var glow := MeshInstance3D.new()
+				var disc := CylinderMesh.new()
+				disc.top_radius = 1.2
+				disc.bottom_radius = 1.2
+				disc.height = 0.05
+				glow.mesh = disc
+				glow.material_override = KartModel.emissive(c, 3.0)
+				glow.position = p + Vector3(0, 0.06, 0)
+				add_child(glow)
+				var col := MeshInstance3D.new()
+				col.mesh = KartModel.cyl(0.9, 1.3, 1.0, 16)
+				var cm := KartModel.emissive(c, 2.5)
+				cm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				cm.albedo_color = Color(c.r, c.g, c.b, 0.55)
+				col.material_override = cm
+				col.position = p
+				col.visible = false
+				add_child(col)
+				var parts := CPUParticles3D.new()
+				parts.amount = 40
+				parts.lifetime = 1.2
+				parts.emitting = false
+				var q := QuadMesh.new()
+				q.size = Vector2(1.6, 1.6)
+				var sm := StandardMaterial3D.new()
+				sm.albedo_texture = load("res://assets/sprites/smoke.png")
+				sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+				sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				sm.vertex_color_use_as_albedo = true
+				q.material = sm
+				parts.mesh = q
+				parts.direction = Vector3.UP
+				parts.spread = 12.0
+				parts.initial_velocity_min = 8.0
+				parts.initial_velocity_max = 13.0
+				parts.gravity = Vector3(0, -3, 0)
+				parts.scale_amount_min = 1.0
+				parts.scale_amount_max = 2.5
+				var gr := Gradient.new()
+				gr.set_color(0, Color(c.r, c.g, c.b, 0.9).lightened(0.4))
+				gr.set_color(1, Color(1, 1, 1, 0.0))
+				parts.color_ramp = gr
+				parts.position = p
+				add_child(parts)
+				d["col"] = col
+				d["parts"] = parts
+				d["glow"] = cm
+			"roller":
+				var m: MeshInstance3D = MeshInstance3D.new()
+				if track.def["theme"] == "desert":
+					m.mesh = Nature.mesh("Rock_%d" % (1 + randi() % 5), Color.html("d08050"))
+					m.scale = Vector3.ONE * 2.2
+					d["r"] = 1.1
+				else:
+					var parts2 := []
+					var bm := track.merge([[KartModel.cyl(0.85, 0.85, 1.9, 16), Transform3D(Basis.from_euler(Vector3(PI / 2, 0, 0)), Vector3.ZERO), 0],
+						[KartModel.cyl(0.9, 0.9, 0.12, 16), Transform3D(Basis.from_euler(Vector3(PI / 2, 0, 0)), Vector3(0, 0, 0.6)), 1],
+						[KartModel.cyl(0.9, 0.9, 0.12, 16), Transform3D(Basis.from_euler(Vector3(PI / 2, 0, 0)), Vector3(0, 0, -0.6)), 1]],
+						[KartModel.m(Color(0.55, 0.33, 0.15), 0.75), KartModel.m(Color(0.3, 0.3, 0.32), 0.35, 0.9)])
+					m.mesh = bm
+					d["r"] = 0.85
+				root.add_child(m)
+				d["m"] = m
+		hazards.append(d)
+
+func _update_hazards(dt: float) -> void:
+	for d in hazards:
+		var hit_pos := Vector3.ZERO
+		var hit_r := 0.0
+		match d["t"]:
+			"pendulum":
+				var a: float = sin(t * 1.6 + d["ph"]) * 1.05
+				d["piv"].rotation.z = a
+				hit_pos = d["base"] + d["right"] * (d["L"] * sin(a)) + Vector3(0, d["H"] - d["L"] * cos(a), 0)
+				hit_r = 2.1
+			"geyser":
+				var cyc: float = fmod(t + d["ph"], 4.6)
+				var erupt := cyc > 1.3 and cyc < 2.8
+				var warn := cyc <= 1.3
+				var col: MeshInstance3D = d["col"]
+				col.visible = erupt or warn
+				var hgt: float = (0.8 + sin(t * 20.0) * 0.15) if warn else 9.0 * minf(1.0, (cyc - 1.3) * 4.0)
+				col.scale = Vector3(0.6 if warn else 1.0, hgt, 0.6 if warn else 1.0)
+				col.position = d["p"] + Vector3(0, hgt * 0.5, 0)
+				d["parts"].emitting = erupt
+				d["glow"].emission_energy_multiplier = 2.5 + (sin(t * 12.0) * 1.5 if warn else 0.0)
+				if erupt:
+					hit_pos = d["p"] + Vector3(0, 1.0, 0)
+					hit_r = 2.3
+			"roller":
+				var amp: float = track.half - 1.6
+				var x: float = sin(t * 0.85 + d["ph"]) * amp
+				var m: MeshInstance3D = d["m"]
+				m.position = Vector3(x, d["r"], 0)
+				m.rotation.z = -x / d["r"]
+				hit_pos = d["base"] + d["right"] * x + Vector3(0, d["r"], 0)
+				hit_r = d["r"] + 1.0
+		if hit_r <= 0.0:
+			continue
+		for k in karts:
+			var kp := Vector3(k.px, k.py + 0.8, k.pz)
+			if kp.distance_to(hit_pos) < hit_r and k.spin <= 0.0:
+				hit_kart(k, null)
+				if d["t"] == "geyser":
+					k.vy = 10.0
+					k.grounded = false
+
+func _weather() -> void:
+	var th: String = track.def["theme"]
+	if th != "autumn" and th != "cave":
+		return
+	var p := CPUParticles3D.new()
+	p.amount = 70 if th == "autumn" else 50
+	p.lifetime = 6.0
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(22, 6, 22)
+	p.position = Vector3(0, 6, -10)
+	p.local_coords = false
+	var q := QuadMesh.new()
+	q.size = Vector2(0.28, 0.2) if th == "autumn" else Vector2(0.08, 0.08)
+	var m := StandardMaterial3D.new()
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.8
+	if th == "cave":
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.emission_enabled = true
+		m.emission = Color(0.4, 0.9, 1.0)
+		m.emission_energy_multiplier = 3.0
+	q.material = m
+	p.mesh = q
+	p.gravity = Vector3(0.6, -1.1, 0.2) if th == "autumn" else Vector3(0, 0.15, 0)
+	p.initial_velocity_min = 0.2
+	p.initial_velocity_max = 0.8
+	p.angular_velocity_min = -180
+	p.angular_velocity_max = 180
+	p.particle_flag_rotate_y = true
+	var gr := Gradient.new()
+	if th == "autumn":
+		gr.colors = PackedColorArray([Color(0.95, 0.4, 0.08), Color(1.0, 0.7, 0.15), Color(0.8, 0.2, 0.06)])
+		gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+		p.color_initial_ramp = gr
+	else:
+		gr.colors = PackedColorArray([Color(0.4, 0.9, 1.0, 1.0), Color(0.7, 0.5, 1.0, 1.0)])
+		p.color_initial_ramp = gr
+	cam.add_child(p)
 
 func _pick(r: int) -> String:
 	var w: Array = IW[0 if r <= 2 else (1 if r <= 4 else 2)]

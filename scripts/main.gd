@@ -33,9 +33,20 @@ func _ready() -> void:
 		_set_bg_kart(int(test["char"]))
 	if test.has("closeup"):
 		screen.visible = false
+	if test.get("screen", "") == "tracks":
+		pending_mode = "race"
+		show_tracks()
+	elif test.get("screen", "") == "cups":
+		show_cups()
 	if test.has("race"):
 		start_race(test.get("mode", "race"), int(test["race"]))
 		race.autopilot = test.has("auto")
+		if test.has("at"):
+			var tr: Track = race.track
+			var i := tr.idx_at(float(test["at"]))
+			race.player.place(tr, i, float(test.get("lat", "0")))
+			race.cam_yaw = race.player.h
+			race._snap_cam()
 	if test.has("scale"):
 		Engine.time_scale = float(test["scale"])
 	if test.has("secs"):
@@ -309,20 +320,24 @@ func show_tracks() -> void:
 	var h := UiKit.label("Contra cronometru" if pending_mode == "trial" else "Alege pista", 52, Color.html("ffcf3a"), 14)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(1180, 300)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 12)
-	v.add_child(grid)
-	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0"]
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 10)
+	scroll.add_child(grid)
+	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0"]
 	for i in TrackData.TRACKS.size():
 		var td: Dictionary = TrackData.TRACKS[i]
 		var best: float = Game.data["best"].get(str(i), 0.0)
 		var txt: String = td["name"]
 		if pending_mode == "trial":
 			txt += "\nrecord " + Game.fmt_time(best)
-		var b := UiKit.button(txt, Color.html(cols[i]), 24, 360)
-		b.custom_minimum_size = Vector2(380, 84 if pending_mode == "trial" else 66)
+		var b := UiKit.button(txt, Color.html(cols[i % cols.size()]), 22, 380)
+		b.custom_minimum_size = Vector2(385, 80 if pending_mode == "trial" else 62)
 		b.pressed.connect(func(): start_race(pending_mode, i))
 		grid.add_child(b)
 		if i == 0:

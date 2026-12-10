@@ -213,6 +213,11 @@ func _track(dt: float, tr: Track) -> void:
 
 func _vertical(dt: float, tr: Track) -> void:
 	var gy := tr.height_at(idx, px, pz)
+	if tr.f_gap[idx] == 1:
+		gy = -60.0
+		if grounded:
+			grounded = false
+			air_t = 0.0
 	var sl := tr.slope(idx) * cos(wrapf(vdir - tr.heading_at(idx), -PI, PI))
 	if grounded:
 		var ny := py + vy * dt
