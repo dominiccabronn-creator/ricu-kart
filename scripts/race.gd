@@ -55,8 +55,11 @@ var emitted := false
 # tyre marks left on the road by sliding karts (ring buffer of flat quads)
 const SKID_N := 900
 var skid_mm: MultiMesh
+var skid_mat: ShaderMaterial
 var skid_i := 0
 var kerb_buzz := 0.0
+# test hook: fixed camera [track fraction, lateral offset, height, look-ahead fraction]
+var test_view := []
 
 func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, grid_order := []) -> void:
 	mode = m
@@ -96,8 +99,13 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 		k.off_t = randf_range(1.0, 3.0)
 		add_child(k)
 		karts.append(k)
+		var night: bool = float(track.theme.get("stars", 0.0)) > 0.0 or track.def["theme"] == "cave"
+		if night:
+			k.model.add_beams()
 		if k.is_player:
 			player = k
+			if night:
+				k.model.add_headlights()
 	ranked = karts.duplicate()
 	_rank()
 	if mode == "trial":
@@ -298,11 +306,18 @@ func _process(dt: float) -> void:
 	_update_fx(dt)
 	if state == "podium":
 		_podium_cam(dt)
+	elif not test_view.is_empty():
+		var i := track.idx_at(test_view[0])
+		cam.position = track.pos_at(i, test_view[1], test_view[2])
+		cam.look_at(track.pos_at(track.idx_at(test_view[0] + test_view[3]), 0.0, 1.0), Vector3.UP)
+		cam.fov = 70.0
 	else:
 		_camera(dt)
 	Sfx.set_engine(state != "done" or not player.fin, clamp(player.s / 40.0, 0.0, 1.2))
 	Sfx.set_skid(player.dr != 0 and player.grounded)
 	_drive_feedback(dt)
+	if skid_mat:
+		skid_mat.set_shader_parameter("now", t)
 	hud.refresh()
 
 # ---------------------------------------------------------------- control
@@ -1306,8 +1321,8 @@ func _drive_feedback(dt: float) -> void:
 		kerb_buzz -= dt
 		if kerb_buzz <= 0.0:
 			# short haptic ticks, quicker the faster you cross the kerb blocks
-			kerb_buzz = lerpf(0.16, 0.075, kerb)
-			Game.vibrate(9)
+			kerb_buzz = lerpf(0.18, 0.1, kerb)
+			Game.vibrate(12)
 	else:
 		kerb_buzz = 0.0
 
@@ -1324,22 +1339,40 @@ func _wall_hit(k: Kart) -> void:
 	elif d < 30.0 and hit > 0.4:
 		Sfx.play("impact", -12.0 - d * 0.3)
 
+## tyre marks: soft-edged, darkest in the middle of the tread, fading with age (custom data = time laid)
+const SKID_SHADER := """
+shader_type spatial;
+render_mode depth_draw_never, cull_disabled, shadows_disabled;
+uniform vec4 col : source_color;
+uniform float now = 0.0;
+varying float age;
+void vertex() { age = now - INSTANCE_CUSTOM.r; }
+void fragment() {
+	float edge = smoothstep(0.0, 0.25, UV.x) * smoothstep(1.0, 0.75, UV.x);
+	float fade = 1.0 - smoothstep(14.0, 26.0, age);
+	ALBEDO = col.rgb;
+	ROUGHNESS = 0.95;
+	ALPHA = col.a * edge * fade;
+}
+"""
+
 func _skid_setup() -> void:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(0.3, 1.0)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.03, 0.03, 0.035, 0.42)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.roughness = 1.0
-	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var sh := Shader.new()
+	sh.code = SKID_SHADER
+	skid_mat = ShaderMaterial.new()
+	skid_mat.shader = sh
+	var col := Color(0.03, 0.03, 0.035, 0.42)
 	if track.def["theme"] in ["ice", "aurora"]:
-		m.albedo_color = Color(0.55, 0.72, 0.9, 0.35)
+		col = Color(0.55, 0.72, 0.9, 0.35)
 	elif track.def["theme"] in ["beach", "desert", "sunset"]:
-		m.albedo_color = Color(0.4, 0.28, 0.16, 0.35)
-	pm.material = m
+		col = Color(0.4, 0.28, 0.16, 0.35)
+	skid_mat.set_shader_parameter("col", col)
+	pm.material = skid_mat
 	skid_mm = MultiMesh.new()
 	skid_mm.transform_format = MultiMesh.TRANSFORM_3D
+	skid_mm.use_custom_data = true
 	skid_mm.mesh = pm
 	skid_mm.instance_count = SKID_N
 	var hidden := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0, -500, 0))
@@ -1372,4 +1405,5 @@ func _skidmark(k: Kart, c: Dictionary, dt: float) -> void:
 	for sd in [-1.0, 1.0]:
 		var p: Vector3 = Vector3(k.px, k.py + 0.05, k.pz) + right * (sd * 0.86) - fwd * 0.8 - Vector3(sin(k.vdir), 0, cos(k.vdir)) * (len_ * 0.5)
 		skid_mm.set_instance_transform(skid_i, Transform3D(b, p))
+		skid_mm.set_instance_custom_data(skid_i, Color(t, 0, 0, 0))
 		skid_i = (skid_i + 1) % SKID_N

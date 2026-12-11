@@ -20,6 +20,9 @@ var arms: Array[Node3D] = []
 var stars: Node3D
 var fire_mat: StandardMaterial3D
 var scrape_sparks: Array[CPUParticles3D] = []
+var blob: MeshInstance3D
+var headlight: SpotLight3D
+static var _blob_mat: StandardMaterial3D
 var kerb_dust: CPUParticles3D
 
 const SHIELD_SHADER := """
@@ -33,20 +36,35 @@ void fragment() {
 }
 """
 
+## faint headlight beams for night tracks: additive cones, brightest at the lamp, soft at the rim
+const BEAM_SHADER := """
+shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled, shadows_disabled;
+varying float ly;
+void vertex() { ly = VERTEX.y; }
+void fragment() {
+	float t = clamp(0.5 - ly / 9.0, 0.0, 1.0);
+	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.0);
+	ALBEDO = vec3(1.0, 0.92, 0.75);
+	ALPHA = edge * (1.0 - t) * (1.0 - t) * 0.26;
+}
+"""
+
 ## exhaust flame: additive, white-hot at the nozzle fading to the turbo colour, soft at the silhouette
 const FLAME_SHADER := """
 shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, cull_disabled, shadows_disabled;
 uniform vec4 col : source_color = vec4(1.0, 0.5, 0.1, 1.0);
+uniform float gain = 1.9;
 varying float ly;
 void vertex() { ly = VERTEX.y; }
 void fragment() {
 	float t = clamp(ly / 0.75 + 0.5, 0.0, 1.0);
 	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.4);
 	float flick = 0.75 + 0.25 * sin(TIME * 55.0 + t * 18.0) * sin(TIME * 23.0);
-	vec3 c = mix(vec3(1.0, 0.96, 0.85), col.rgb, smoothstep(0.05, 0.55, t));
-	ALBEDO = c * 2.6 * flick;
-	ALPHA = clamp(edge * (1.0 - t * t) * 1.2, 0.0, 1.0);
+	vec3 c = mix(vec3(1.0, 0.95, 0.82), col.rgb, smoothstep(0.0, 0.22, t));
+	ALBEDO = c * gain * flick;
+	ALPHA = clamp(edge * edge * (1.0 - t) * (1.0 - t) * 1.3, 0.0, 1.0);
 }
 """
 
@@ -270,6 +288,9 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	var flame_sh := Shader.new()
 	flame_sh.code = FLAME_SHADER
 	flame_m.shader = flame_sh
+	# the OpenGL fallback has no HDR: additive flames would clip to white there
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		flame_m.set_shader_parameter("gain", 0.9)
 	for s in [-1.0, 1.0]:
 		part(cyl(0.08, 0.1, 0.62, 12), chrome, Vector3(s * 0.27, 0.66, -1.38), Vector3(PI / 2 - 0.12, 0, 0))
 		var fl := part(cyl(0.02, 0.16, 0.75, 14), flame_m, Vector3(s * 0.27, 0.72, -1.88), Vector3(-PI / 2 - 0.12, 0, 0), Vector3.ONE, null, false)
@@ -532,12 +553,13 @@ func _effects() -> void:
 	smoke.amount = 20
 	smoke.lifetime = 0.9
 	var qm := QuadMesh.new()
-	qm.size = Vector2(0.9, 0.9)
+	qm.size = Vector2(0.75, 0.75)
 	var sm := StandardMaterial3D.new()
 	sm.albedo_texture = load("res://assets/sprites/smoke.png")
 	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.roughness = 1.0
+	sm.disable_receive_shadows = true
 	sm.vertex_color_use_as_albedo = true
 	qm.material = sm
 	smoke.mesh = qm
@@ -550,7 +572,7 @@ func _effects() -> void:
 	smoke.scale_amount_min = 0.6
 	smoke.scale_amount_max = 1.6
 	var grad := Gradient.new()
-	grad.set_color(0, Color(1, 1, 1, 0.6))
+	grad.set_color(0, Color(0.92, 0.92, 0.95, 0.38))
 	grad.set_color(1, Color(1, 1, 1, 0.0))
 	smoke.color_ramp = grad
 	smoke.local_coords = false
@@ -561,7 +583,7 @@ func _effects() -> void:
 	fire.lifetime = 0.3
 	# soft additive puffs instead of solid balls
 	var fm := QuadMesh.new()
-	fm.size = Vector2(0.42, 0.42)
+	fm.size = Vector2(0.34, 0.34)
 	fire_mat = StandardMaterial3D.new()
 	fire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fire_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -584,8 +606,8 @@ func _effects() -> void:
 	fire.scale_amount_min = 0.5
 	fire.scale_amount_max = 1.4
 	var fg := Gradient.new()
-	fg.set_color(0, Color(1, 0.9, 0.4, 1))
-	fg.set_color(1, Color(1, 0.2, 0.05, 0))
+	fg.set_color(0, Color(1, 0.85, 0.45, 0.55))
+	fg.set_color(1, Color(1, 0.25, 0.05, 0))
 	fire.color_ramp = fg
 	fire.local_coords = false
 	body.add_child(fire)
@@ -647,7 +669,7 @@ func set_fire(lvl: int, on: bool) -> void:
 				mt.set_shader_parameter("col", c)
 			f.scale = Vector3(1.0 + lvl * 0.15, (0.8 + randf() * 0.7) * (1.0 + lvl * 0.25), 1.0 + lvl * 0.15)
 	if fire_mat:
-		fire_mat.albedo_color = c.lerp(Color.WHITE, 0.25)
+		fire_mat.albedo_color = c
 
 func set_spark_level(lv: int, on: bool) -> void:
 	for p in sparks:
@@ -660,6 +682,68 @@ func set_spark_level(lv: int, on: bool) -> void:
 			c = Color(1.0, 0.5, 0.1)
 		spark_mat.albedo_color = c
 		spark_mat.emission = c
+
+## soft dark patch under the kart: grounds it even where sun shadows are off, far away or in tunnels
+func add_blob() -> void:
+	if _blob_mat == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(0, 0, 0, 0.62))
+		g.set_color(1, Color(0, 0, 0, 0.0))
+		g.add_point(0.55, Color(0, 0, 0, 0.32))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(1.0, 0.5)
+		gt.width = 64
+		gt.height = 64
+		_blob_mat = StandardMaterial3D.new()
+		_blob_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_blob_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_blob_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_blob_mat.albedo_texture = gt
+		_blob_mat.render_priority = -1
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(2.5, 3.7)
+	blob = MeshInstance3D.new()
+	blob.mesh = pm
+	blob.material_override = _blob_mat
+	blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	blob.position.y = 0.06
+	add_child(blob)
+
+## visible light cones from both headlights (every kart, night tracks only; no real light)
+func add_beams() -> void:
+	var mt := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = BEAM_SHADER
+	mt.shader = sh
+	for s in [-1.0, 1.0]:
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.08
+		cone.bottom_radius = 1.6
+		cone.height = 9.0
+		cone.radial_segments = 14
+		cone.rings = 1
+		cone.cap_top = false
+		cone.cap_bottom = false
+		# the cone's narrow end sits at the lamp and it opens forward, tipped slightly down
+		part(cone, mt, Vector3(s * 0.22, 0.43, 1.42) + Vector3(0, -0.45, 4.48), Vector3(-PI / 2 + 0.1, 0, 0), Vector3.ONE, null, false)
+
+## a warm spotlight from the nose for night tracks (player only: one real light is cheap)
+func add_headlights() -> void:
+	headlight = SpotLight3D.new()
+	headlight.position = Vector3(0, 0.75, 1.6)
+	headlight.rotation = Vector3(-0.12, PI, 0)
+	headlight.light_color = Color(1.0, 0.93, 0.8)
+	headlight.light_energy = 5.0
+	headlight.spot_range = 34.0
+	headlight.spot_angle = 34.0
+	headlight.spot_angle_attenuation = 0.8
+	headlight.spot_attenuation = 0.6
+	headlight.shadow_enabled = false
+	headlight.light_specular = 0.4
+	body.add_child(headlight)
 
 ## sparks on the side touching a border (side: -1 left, 1 right, 0 none)
 func set_scrape(side: int) -> void:

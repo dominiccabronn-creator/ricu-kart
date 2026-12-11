@@ -13,9 +13,12 @@ uniform bool use_normal = false;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float snow = 0.0;
 varying vec3 wn;
-void vertex() { wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz); }
+varying float ly;
+void vertex() { wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz); ly = VERTEX.y; }
 void fragment() {
 	vec3 c = texture(albedo_tex, UV).rgb * tint.rgb;
+	// soft contact shade where trunks and rocks meet the ground
+	c *= mix(0.6, 1.0, smoothstep(0.0, 0.1, ly));
 	float s = smoothstep(0.35, 0.7, wn.y) * snow;
 	ALBEDO = mix(c, vec3(0.93, 0.96, 1.0), s);
 	ROUGHNESS = mix(0.88, 0.55, s);
@@ -32,7 +35,14 @@ uniform float snow = 0.0;
 uniform float wind = 1.0;
 uniform float autumn = 0.0;
 varying vec3 wn;
+varying float ly;
+varying vec3 vary;
 void vertex() {
+	ly = VERTEX.y;
+	// every plant gets a slightly different shade (hash of its position)
+	vec3 o = MODEL_MATRIX[3].xyz;
+	float hv = fract(sin(dot(floor(o.xz * 0.7), vec2(41.3, 289.1))) * 15731.7);
+	vary = mix(vec3(0.86, 0.9, 0.8), vec3(1.12, 1.08, 0.92), hv);
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float h = max(wp.y - MODEL_MATRIX[3].y, 0.0);
 	vec3 off = vec3(sin(TIME * 1.6 + wp.x * 0.35 + wp.z * 0.2), 0.0, cos(TIME * 1.25 + wp.z * 0.3)) * wind * h * 0.018;
@@ -41,7 +51,9 @@ void vertex() {
 }
 void fragment() {
 	vec4 a = texture(albedo_tex, UV);
-	vec3 c = a.rgb * tint.rgb;
+	vec3 c = a.rgb * tint.rgb * vary;
+	// leaves and blades are darker deep inside / near the ground (cheap ambient occlusion)
+	c *= mix(0.55, 1.0, smoothstep(0.0, 0.55, ly));
 	if (autumn > 0.0) {
 		vec3 o = MODEL_MATRIX[3].xyz;
 		float hh = fract(sin(dot(floor(o.xz), vec2(12.9898, 78.233))) * 43758.5453);
@@ -55,7 +67,10 @@ void fragment() {
 	BACKLIGHT = vec3(0.25) * c;
 	// keep leaf cards from thinning out in the distance (mipmaps average their alpha down),
 	// then let MSAA alpha-to-coverage smooth the cut-out edges instead of hard jaggies
-	float lod = textureQueryLod(albedo_tex, UV).y;
+	vec2 tsz = vec2(textureSize(albedo_tex, 0));
+	vec2 dx = dFdx(UV * tsz);
+	vec2 dy = dFdy(UV * tsz);
+	float lod = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6));
 	ALPHA = clamp(a.a * (1.0 + max(lod, 0.0) * 0.28), 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	ALPHA_ANTIALIASING_EDGE = 0.25;

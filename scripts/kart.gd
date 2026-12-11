@@ -96,6 +96,8 @@ func setup(c: Dictionary, char_index: int, number: int, ghost := false) -> void:
 	model = KartModel.new()
 	model.build(c, number, ghost)
 	add_child(model)
+	if not ghost:
+		model.add_blob()
 
 func place(tr: Track, i: int, lateral: float) -> void:
 	idx = i
@@ -414,6 +416,14 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 	var chat := on_kerb * clampf(absf(s) / 25.0, 0.0, 1.0)
 	b.position.y = (sin(t * 71.0) * 0.5 + sin(t * 43.0) * 0.5) * 0.03 * chat
 	b.rotation.x = sin(t * 57.0) * 0.012 * chat
+	if model.blob:
+		# stays on the ground under a jumping kart, fading and shrinking with height
+		var gy := tr.height_at(idx, px, pz)
+		var up := maxf(0.0, py - gy)
+		model.blob.visible = tr.f_gap[idx] == 0 and up < 8.0
+		model.blob.position.y = 0.06 - up
+		model.blob.scale = Vector3.ONE * clampf(1.0 - up * 0.09, 0.35, 1.0)
+		model.blob.transparency = clampf(up * 0.12, 0.0, 0.8)
 	var wr := s * dt / 0.36
 	for w in model.all_wheels:
 		w.rotation.x += wr
