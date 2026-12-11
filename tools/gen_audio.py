@@ -105,3 +105,20 @@ song('music_volcano.wav', 160, 45, mnr, [0, 3, 5, 3, 0, 8, 7, 7], mel_volcano, '
 song('music_ice.wav', 138, 52, maj, [0, 9, 5, 7, 0, 9, 5, 7], mel_ice, 'tri', 'tri')
 song('music_menu.wav', 124, 55, maj, [0, 5, 0, 7, 0, 5, 7, 0], mel_menu, 'mar', 'tri', swing=.1)
 print('audio done')
+
+# 0.13: driving feedback loops — kerb rumble (tyres drumming over the kerb blocks) and wall scrape
+def kerb_sounds():
+    d = 0.6; tt = t(d); n = len(tt)
+    thump = np.zeros(n)
+    period = int(SR / 18)  # 18 kerb blocks per second at racing speed
+    for k in range(0, n, period):
+        m = min(period, n - k)
+        thump[k:k + m] += np.exp(-np.arange(m) / (SR * 0.012)) * np.sin(2 * np.pi * 70 * np.arange(m) / SR)
+    buzz = lp(rng.uniform(-1, 1, n), 0.06) * 0.8
+    x = thump * 0.8 + buzz * 0.5 * (0.6 + 0.4 * np.sin(2 * np.pi * 18 * tt))
+    save('rumble.wav', x / np.max(np.abs(x)) * 0.8)
+    d = 0.5; n = len(t(d))
+    x = lp(rng.uniform(-1, 1, n), 0.55) * 0.6 + lp(rng.uniform(-1, 1, n), 0.12) * 0.6
+    x *= 0.75 + 0.25 * np.sin(2 * np.pi * 31 * t(d))
+    save('scrape.wav', x / np.max(np.abs(x)) * 0.7)
+kerb_sounds()

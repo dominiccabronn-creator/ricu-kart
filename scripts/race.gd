@@ -52,6 +52,11 @@ var podium_t := 0.0
 var podium_c := Vector3.ZERO
 var podium_f := Vector3.FORWARD
 var emitted := false
+# tyre marks left on the road by sliding karts (ring buffer of flat quads)
+const SKID_N := 900
+var skid_mm: MultiMesh
+var skid_i := 0
+var kerb_buzz := 0.0
 
 func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, grid_order := []) -> void:
 	mode = m
@@ -63,6 +68,7 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 	track.build(TrackData.TRACKS[ti])
 	_pickups()
 	_hazards()
+	_skid_setup()
 	var order := []
 	if mode == "trial":
 		order = [char_index]
@@ -242,6 +248,7 @@ func _physics_process(dt: float) -> void:
 				k.rb = 1.0 + clamp((player.prog - k.prog) / 500.0, -0.12, 0.07)
 			var c: Dictionary = _player_ctl() if (k.is_player and not k.fin and not autopilot) else _ai_ctl(k, dt)
 			k.step(dt, c, track)
+			_skidmark(k, c, dt)
 			if k.py < track.py[k.idx] - 5.0:
 				_respawn(k)
 			_pickup_checks(k)
@@ -295,6 +302,7 @@ func _process(dt: float) -> void:
 		_camera(dt)
 	Sfx.set_engine(state != "done" or not player.fin, clamp(player.s / 40.0, 0.0, 1.2))
 	Sfx.set_skid(player.dr != 0 and player.grounded)
+	_drive_feedback(dt)
 	hud.refresh()
 
 # ---------------------------------------------------------------- control
@@ -543,6 +551,19 @@ func _hazards() -> void:
 					m.mesh = Nature.mesh("Rock_%d" % (1 + randi() % 5), Color.html({"desert": "d08050", "ruins": "d8c098", "stadium": "e8e0d0"}[track.def["theme"]]))
 					m.scale = Vector3.ONE * 2.2
 					d["r"] = 1.1
+				elif track.def["theme"] == "candy":
+					# a giant wrapped sweet rolling across the road
+					var wrap_m := KartModel.m(Color.html("ff5a9a"), 0.2, 0.0, true)
+					m.mesh = track.merge([[KartModel.sph(0.95, 20, 12), Transform3D.IDENTITY, 0],
+						[KartModel.cyl(0.001, 0.75, 0.9, 12), Transform3D(Basis.from_euler(Vector3(-PI / 2, 0, 0)), Vector3(0, 0, 1.25)), 1],
+						[KartModel.cyl(0.001, 0.75, 0.9, 12), Transform3D(Basis.from_euler(Vector3(PI / 2, 0, 0)), Vector3(0, 0, -1.25)), 1]],
+						[wrap_m, KartModel.m(Color.html("ffe14a"), 0.3)])
+					d["r"] = 0.95
+				elif track.def["theme"] in ["aurora", "ice"]:
+					# a big snowball
+					m.mesh = KartModel.sph(1.1, 18, 12)
+					m.material_override = KartModel.m(Color(0.95, 0.97, 1.0), 0.6)
+					d["r"] = 1.1
 				else:
 					var parts2 := []
 					var bm := track.merge([[KartModel.cyl(0.85, 0.85, 1.9, 16), Transform3D(Basis.from_euler(Vector3(PI / 2, 0, 0)), Vector3.ZERO), 0],
@@ -599,9 +620,9 @@ func _update_hazards(dt: float) -> void:
 
 func _weather() -> void:
 	var th: String = track.def["theme"]
-	if not th in ["autumn", "cave", "swamp", "meadow", "castle"]:
+	if not th in ["autumn", "cave", "swamp", "meadow", "castle", "aurora"]:
 		return
-	var falling := th in ["autumn", "meadow"]
+	var falling := th in ["autumn", "meadow", "aurora"]
 	var p := CPUParticles3D.new()
 	p.amount = 70 if falling else 50
 	p.lifetime = 6.0
@@ -611,6 +632,9 @@ func _weather() -> void:
 	p.local_coords = false
 	var q := QuadMesh.new()
 	q.size = Vector2(0.28, 0.2) if th == "autumn" else (Vector2(0.18, 0.15) if th == "meadow" else Vector2(0.08, 0.08))
+	if th == "aurora":
+		q.size = Vector2(0.11, 0.11)
+		p.amount = 160
 	var m := StandardMaterial3D.new()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.vertex_color_use_as_albedo = true
@@ -624,6 +648,10 @@ func _weather() -> void:
 	q.material = m
 	p.mesh = q
 	p.gravity = Vector3(0.6, -1.1, 0.2) if falling else Vector3(0, 0.15, 0)
+	if th == "aurora":
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		p.gravity = Vector3(0.5, -2.4, 0.3)
 	p.initial_velocity_min = 0.2
 	p.initial_velocity_max = 0.8
 	p.angular_velocity_min = -180
@@ -636,6 +664,8 @@ func _weather() -> void:
 	elif th == "meadow":
 		gr.colors = PackedColorArray([Color(1.0, 0.7, 0.82), Color(1.0, 0.92, 0.95), Color(0.98, 0.55, 0.72)])
 		gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	elif th == "aurora":
+		gr.colors = PackedColorArray([Color(0.92, 0.96, 1.0), Color(1, 1, 1)])
 	elif th == "swamp":
 		gr.colors = PackedColorArray([Color(0.85, 1.0, 0.3, 1.0), Color(1.0, 0.85, 0.3, 1.0)])
 	elif th == "castle":
@@ -985,6 +1015,9 @@ func use_item(k: Kart) -> void:
 
 ## feedback for the player's own slide boosts, jumps and mistakes
 func kart_event(k: Kart, ev: String) -> void:
+	if ev == "wall":
+		_wall_hit(k)
+		return
 	if not k.is_player or hud == null:
 		return
 	match ev:
@@ -1103,7 +1136,7 @@ func _update_weapons(dt: float) -> void:
 		p["idx"] = track.nearest(p["x"], p["z"], p["idx"])
 		var gy := track.height_at(p["idx"], p["x"], p["z"])
 		p["y"] = lerp(float(p["y"]), gy + (0.5 if p["ty"] == "bomb" else 0.9), min(1.0, dt * 10.0))
-		if p["ty"] == "bomb" and abs(track.lat_of(p["idx"], p["x"], p["z"])) > track.half:
+		if p["ty"] == "bomb" and abs(track.lat_of(p["idx"], p["x"], p["z"])) > track.wall_half() - 0.4:
 			boom = true
 		var n: Node3D = p["n"]
 		n.position = Vector3(p["x"], p["y"], p["z"])
@@ -1257,3 +1290,86 @@ func _camera(dt: float) -> void:
 func cleanup() -> void:
 	Sfx.set_engine(false)
 	Sfx.set_skid(false)
+	Sfx.set_rumble(0.0)
+	Sfx.set_scrape(0.0)
+
+# ---------------------------------------------------------------- driving feedback
+## continuous cues for the player: kerb rumble (sound, haptic ticks, chassis chatter) and border scraping
+func _drive_feedback(dt: float) -> void:
+	var racing := state == "race" and not player.fin
+	var spd := clampf(absf(player.s) / 30.0, 0.0, 1.0)
+	var kerb := player.on_kerb * spd if racing and absf(player.s) > 4.0 else 0.0
+	Sfx.set_rumble(kerb)
+	Sfx.set_scrape(clampf(absf(player.s) / 22.0, 0.25, 1.0) if racing and player.scrape > 0.0 and absf(player.s) > 3.0 else 0.0)
+	if kerb > 0.05:
+		shake = maxf(shake, 0.035 + kerb * 0.05)
+		kerb_buzz -= dt
+		if kerb_buzz <= 0.0:
+			# short haptic ticks, quicker the faster you cross the kerb blocks
+			kerb_buzz = lerpf(0.16, 0.075, kerb)
+			Game.vibrate(9)
+	else:
+		kerb_buzz = 0.0
+
+## a kart met the border: sparks for everyone nearby, a jolt for the player scaled by how hard it hit
+func _wall_hit(k: Kart) -> void:
+	var hit: float = k.wall_hit
+	var d := Vector2(k.px - player.px, k.pz - player.pz).length()
+	if d < 60.0 and hit > 0.15:
+		_burst(Vector3(k.wall_x, k.py + 0.4, k.wall_z), [Color(1.0, 0.85, 0.4), Color(1.0, 0.55, 0.15)], int(4 + hit * 10.0), 4.0 + hit * 5.0)
+	if k.is_player:
+		Sfx.play("impact", lerpf(-16.0, -4.0, hit), lerpf(1.15, 0.9, hit))
+		shake = maxf(shake, 0.05 + hit * 0.3)
+		Game.vibrate(int(12 + hit * 50.0))
+	elif d < 30.0 and hit > 0.4:
+		Sfx.play("impact", -12.0 - d * 0.3)
+
+func _skid_setup() -> void:
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(0.3, 1.0)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.03, 0.03, 0.035, 0.42)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 1.0
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if track.def["theme"] in ["ice", "aurora"]:
+		m.albedo_color = Color(0.55, 0.72, 0.9, 0.35)
+	elif track.def["theme"] in ["beach", "desert", "sunset"]:
+		m.albedo_color = Color(0.4, 0.28, 0.16, 0.35)
+	pm.material = m
+	skid_mm = MultiMesh.new()
+	skid_mm.transform_format = MultiMesh.TRANSFORM_3D
+	skid_mm.mesh = pm
+	skid_mm.instance_count = SKID_N
+	var hidden := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0, -500, 0))
+	for i in SKID_N:
+		skid_mm.set_instance_transform(i, hidden)
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = skid_mm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+## drop a pair of rear-tyre marks every ~0.5 m while a kart slides, spins or brakes hard
+func _skidmark(k: Kart, c: Dictionary, dt: float) -> void:
+	var sliding: bool = k.dr != 0 or k.spin > 0.0 or (c.get("brake", false) and k.s > 10.0)
+	if not sliding or not k.grounded or track.f_gap[k.idx] == 1:
+		k.skid_d = 0.45
+		return
+	if absf(k.px - player.px) + absf(k.pz - player.pz) > 90.0:
+		return
+	k.skid_d += absf(k.s) * dt
+	if k.skid_d < 0.5:
+		return
+	var len_ := k.skid_d + 0.08
+	k.skid_d = 0.0
+	var yaw := k.h - (k.dr * 0.28 if k.dr != 0 else 0.0) + k.spin_a
+	var fwd := Vector3(sin(yaw), 0, cos(yaw))
+	var right := Vector3(cos(yaw), 0, -sin(yaw))
+	var pitch := -atan(track.slope(k.idx) * cos(wrapf(k.vdir - track.heading_at(k.idx), -PI, PI)))
+	var b := Basis(Vector3.UP, k.vdir) * Basis(Vector3.RIGHT, pitch)
+	b = b * Basis.from_scale(Vector3(1, 1, len_))
+	for sd in [-1.0, 1.0]:
+		var p: Vector3 = Vector3(k.px, k.py + 0.05, k.pz) + right * (sd * 0.86) - fwd * 0.8 - Vector3(sin(k.vdir), 0, cos(k.vdir)) * (len_ * 0.5)
+		skid_mm.set_instance_transform(skid_i, Transform3D(b, p))
+		skid_i = (skid_i + 1) % SKID_N

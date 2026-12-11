@@ -7,6 +7,8 @@ var pool: Array[AudioStreamPlayer] = []
 var music: AudioStreamPlayer
 var engine: AudioStreamPlayer
 var skid: AudioStreamPlayer
+var rumble: AudioStreamPlayer
+var scrape: AudioStreamPlayer
 var impact: AudioStream
 var _music_name := ""
 
@@ -36,6 +38,16 @@ func _ready() -> void:
 	skid.stream = ss
 	skid.volume_db = -12.0
 	add_child(skid)
+	rumble = _loop("res://assets/audio/rumble.wav", -9.0)
+	scrape = _loop("res://assets/audio/scrape.wav", -8.0)
+
+func _loop(path: String, vol: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	# looping is set in the .import file (edit/loop_mode=2)
+	p.stream = load(path)
+	p.volume_db = vol
+	add_child(p)
+	return p
 
 func play(n: String, vol_db := 0.0, pitch := 1.0) -> void:
 	if not Game.setting("sfx"):
@@ -87,3 +99,23 @@ func set_skid(on: bool) -> void:
 			skid.play()
 	elif skid.playing:
 		skid.stop()
+
+## tyres drumming over the kerb: louder and faster with speed (0 = off)
+func set_rumble(speed01: float) -> void:
+	_set_loop(rumble, speed01, -16.0, -6.0, 0.75, 1.3)
+
+## body scraping along a wall or barrier (0 = off)
+func set_scrape(amount01: float) -> void:
+	_set_loop(scrape, amount01, -18.0, -5.0, 0.8, 1.15)
+
+func _set_loop(p: AudioStreamPlayer, k: float, lo_db: float, hi_db: float, lo_pitch: float, hi_pitch: float) -> void:
+	if p == null:
+		return
+	if k > 0.02 and Game.setting("sfx"):
+		k = clampf(k, 0.0, 1.0)
+		p.volume_db = lerpf(lo_db, hi_db, k)
+		p.pitch_scale = lerpf(lo_pitch, hi_pitch, k)
+		if not p.playing:
+			p.play()
+	elif p.playing:
+		p.stop()

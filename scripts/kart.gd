@@ -49,6 +49,16 @@ var rb := 1.0
 var off := 0.0
 var off_t := 0.0
 var wall_t := 0.0
+# kerb and border contact (feedback only for kerbs; borders stop the kart)
+const HALF_W := 1.05
+var on_kerb := 0.0
+var kerb_side := 0
+var wall_c := false
+var wall_hit := 0.0
+var wall_x := 0.0
+var wall_z := 0.0
+var scrape := 0.0
+var skid_d := 0.0
 var pad_t := 0.0
 var squash := 0.0
 var steer_vis := 0.0
@@ -313,23 +323,42 @@ func _track(dt: float, tr: Track) -> void:
 	if best > n * 2 / 5 and best < n * 3 / 5:
 		half = true
 	lat = tr.lat_of(best, px, pz)
-	var lim := tr.half - 0.95
+	# The kerbs beside the road are part of the driving surface: running a wheel (or the whole kart)
+	# over them costs no speed, it only rumbles. Only the themed border beyond the kerbs stops the kart.
+	var over_kerb: float = absf(lat) + HALF_W - tr.half
+	on_kerb = clampf(over_kerb / 0.7, 0.0, 1.0) if (grounded and over_kerb > 0.0 and tr.f_bridge[best] == 0) else 0.0
+	kerb_side = int(signf(lat)) if on_kerb > 0.0 else 0
+	var lim := tr.wall_half() - HALF_W
+	var touching := false
 	if abs(lat) > lim:
+		touching = true
 		var e: float = lat - signf(lat) * lim
 		px -= tr.nx[best] * e
 		pz -= tr.nz[best] * e
 		var th := tr.heading_at(best)
 		var back := cos(wrapf(th - h, -PI, PI)) < 0.0
 		var tgt := th + (PI if back else 0.0)
-		h += wrapf(tgt - h, -PI, PI) * 0.12
-		vdir += wrapf(tgt - vdir, -PI, PI) * 0.3
-		if wall_t <= 0.0:
-			s *= 0.72
-			wall_t = 0.35
-			if is_player:
-				Sfx.play("impact", -6.0)
-				race.shake = max(race.shake, 0.15)
+		# 0 = sliding along the border, 1 = driving straight into it
+		var into: float = absf(sin(wrapf(vdir - th, -PI, PI)))
+		if not wall_c:
+			# first contact: the loss depends on the angle, so a glancing touch barely matters
+			var loss: float = clampf(0.03 + into * 0.6, 0.03, 0.45)
+			s *= 1.0 - loss
+			wall_hit = clampf(into * 1.6, 0.0, 1.0) * clampf(absf(s) / 20.0 + 0.3, 0.3, 1.0)
+			wall_x = px + tr.nx[best] * signf(lat) * HALF_W
+			wall_z = pz + tr.nz[best] * signf(lat) * HALF_W
+			if into > 0.3 and wall_t <= 0.0:
+				wall_t = 0.35
+			_event("wall")
+		h += wrapf(tgt - h, -PI, PI) * (0.08 + 0.25 * into)
+		vdir += wrapf(tgt - vdir, -PI, PI) * 0.35
+		# rubbing along the border keeps a light drag and the scrape sound going
+		s = move_toward(s, 0.0, 3.0 * dt)
+		scrape = 0.2
 		lat = sign(lat) * lim
+	wall_c = touching
+	if scrape > 0.0:
+		scrape -= dt
 	prog = lap * n + best
 
 func _vertical(dt: float, tr: Track) -> void:
@@ -358,6 +387,7 @@ func _vertical(dt: float, tr: Track) -> void:
 				squash = 1.0
 				if is_player:
 					Sfx.play("land", -4.0)
+					Game.vibrate(int(clampf(-vy * 2.0, 15.0, 45.0)))
 			if air_t > 0.5 and no_hang <= 0.0 and spin <= 0.0:
 				# hang-time turbo: the longer the jump, the stronger the landing boost
 				give_boost(0.35 + (air_t - 0.5) * 0.9, 2 if air_t > 1.0 else 1)
@@ -380,6 +410,10 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 	b.rotation.z = lerp(b.rotation.z, -dr * 0.08 - steer_vis * 0.05 * min(1.0, s / 20.0), min(1.0, dt * 8.0))
 	var sq := squash
 	b.scale = Vector3(1.0 + sq * 0.12, 1.0 - sq * 0.18, 1.0 + sq * 0.08)
+	# kerb rumble: the chassis chatters over the kerb blocks, harder at speed
+	var chat := on_kerb * clampf(absf(s) / 25.0, 0.0, 1.0)
+	b.position.y = (sin(t * 71.0) * 0.5 + sin(t * 43.0) * 0.5) * 0.03 * chat
+	b.rotation.x = sin(t * 57.0) * 0.012 * chat
 	var wr := s * dt / 0.36
 	for w in model.all_wheels:
 		w.rotation.x += wr
@@ -401,6 +435,8 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 		model.set_spark_level(lv, dr != 0 and grounded)
 		model.smoke.emitting = (dr != 0 and grounded) or (spin > 0.0) or (wall_t > 0.2) or backfire > 0.0
 		model.fire.emitting = fl
+		model.set_scrape(int(signf(lat)) if (scrape > 0.0 and absf(s) > 4.0) else 0)
+		model.set_kerb_dust(kerb_side if absf(s) > 8.0 else 0)
 
 func _animate_driver(dt: float, t: float) -> void:
 	var k := minf(1.0, dt * 8.0)
