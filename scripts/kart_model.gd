@@ -36,11 +36,26 @@ void fragment() {
 }
 """
 
+## faint headlight beams for night tracks: additive cones, brightest at the lamp, soft at the rim
+const BEAM_SHADER := """
+shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled, shadows_disabled;
+varying float ly;
+void vertex() { ly = VERTEX.y; }
+void fragment() {
+	float t = clamp(0.5 - ly / 9.0, 0.0, 1.0);
+	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.0);
+	ALBEDO = vec3(1.0, 0.92, 0.75);
+	ALPHA = edge * (1.0 - t) * (1.0 - t) * 0.26;
+}
+"""
+
 ## exhaust flame: additive, white-hot at the nozzle fading to the turbo colour, soft at the silhouette
 const FLAME_SHADER := """
 shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, cull_disabled, shadows_disabled;
 uniform vec4 col : source_color = vec4(1.0, 0.5, 0.1, 1.0);
+uniform float gain = 1.9;
 varying float ly;
 void vertex() { ly = VERTEX.y; }
 void fragment() {
@@ -48,7 +63,7 @@ void fragment() {
 	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.4);
 	float flick = 0.75 + 0.25 * sin(TIME * 55.0 + t * 18.0) * sin(TIME * 23.0);
 	vec3 c = mix(vec3(1.0, 0.95, 0.82), col.rgb, smoothstep(0.0, 0.22, t));
-	ALBEDO = c * 1.9 * flick;
+	ALBEDO = c * gain * flick;
 	ALPHA = clamp(edge * edge * (1.0 - t) * (1.0 - t) * 1.3, 0.0, 1.0);
 }
 """
@@ -273,6 +288,9 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	var flame_sh := Shader.new()
 	flame_sh.code = FLAME_SHADER
 	flame_m.shader = flame_sh
+	# the OpenGL fallback has no HDR: additive flames would clip to white there
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		flame_m.set_shader_parameter("gain", 0.9)
 	for s in [-1.0, 1.0]:
 		part(cyl(0.08, 0.1, 0.62, 12), chrome, Vector3(s * 0.27, 0.66, -1.38), Vector3(PI / 2 - 0.12, 0, 0))
 		var fl := part(cyl(0.02, 0.16, 0.75, 14), flame_m, Vector3(s * 0.27, 0.72, -1.88), Vector3(-PI / 2 - 0.12, 0, 0), Vector3.ONE, null, false)
@@ -693,6 +711,24 @@ func add_blob() -> void:
 	blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	blob.position.y = 0.06
 	add_child(blob)
+
+## visible light cones from both headlights (every kart, night tracks only; no real light)
+func add_beams() -> void:
+	var mt := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = BEAM_SHADER
+	mt.shader = sh
+	for s in [-1.0, 1.0]:
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.08
+		cone.bottom_radius = 1.6
+		cone.height = 9.0
+		cone.radial_segments = 14
+		cone.rings = 1
+		cone.cap_top = false
+		cone.cap_bottom = false
+		# the cone's narrow end sits at the lamp and it opens forward, tipped slightly down
+		part(cone, mt, Vector3(s * 0.22, 0.43, 1.42) + Vector3(0, -0.45, 4.48), Vector3(-PI / 2 + 0.1, 0, 0), Vector3.ONE, null, false)
 
 ## a warm spotlight from the nose for night tracks (player only: one real light is cheap)
 func add_headlights() -> void:

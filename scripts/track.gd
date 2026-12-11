@@ -554,13 +554,14 @@ shader_type spatial;
 render_mode unshaded, cull_disabled;
 uniform vec4 a : source_color = vec4(1.0, 0.85, 0.2, 1.0);
 uniform vec4 b : source_color = vec4(1.0, 0.35, 0.05, 1.0);
+uniform float gain = 1.35;
 void fragment() {
 	float y = fract(UV.y * 3.0 + TIME * 2.5);
 	float chev = step(abs(UV.x - 0.5) * 1.3, y - 0.2) * step(y, abs(UV.x - 0.5) * 1.3 + 0.55);
 	vec3 col = mix(a.rgb, b.rgb, chev);
 	float rim = 1.0 - step(0.05, UV.x) * step(UV.x, 0.95) * step(0.03, UV.y) * step(UV.y, 0.97);
 	col = mix(col, vec3(0.12, 0.1, 0.08), rim);
-	ALBEDO = col * 1.35;
+	ALBEDO = col * gain;
 	float edge = step(0.06, UV.x) * step(UV.x, 0.94);
 	ALPHA = 0.92;
 }
@@ -1120,6 +1121,11 @@ func _environment() -> void:
 	env.glow_bloom = 0.1
 	env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		# the OpenGL fallback works in low dynamic range: keep glow for real highlights only
+		env.glow_intensity = 0.45
+		env.glow_bloom = 0.0
+		env.glow_hdr_threshold = 1.4
 	env.fog_enabled = true
 	env.fog_light_color = _col(theme["fog"])
 	env.fog_density = theme.get("fog_d", 0.0011) * 0.6
@@ -1416,17 +1422,22 @@ func _multi(kind: String, transforms: Array, shadow := true, colors := [], mesh:
 		cells[key].append(i)
 	for key in cells:
 		var ids: Array = cells[key]
+		var c := Vector3.ZERO
+		for id in ids:
+			c += (transforms[id] as Transform3D).origin
+		c /= float(ids.size())
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = not colors.is_empty()
 		mm.mesh = m
 		mm.instance_count = ids.size()
 		for j in ids.size():
-			mm.set_instance_transform(j, transforms[ids[j]])
+			mm.set_instance_transform(j, (transforms[ids[j]] as Transform3D).translated(-c))
 			if mm.use_colors:
 				mm.set_instance_color(j, colors[ids[j]])
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
+		mmi.position = c
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if vis_end > 0.0:
 			mmi.visibility_range_end = vis_end
@@ -1812,7 +1823,7 @@ func _start_arch() -> void:
 	arch.add_child(line)
 
 func pad_material() -> ShaderMaterial:
-	return _shader_mat(PAD_SHADER)
+	return _shader_mat(PAD_SHADER, {"gain": 0.85 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 1.35})
 
 # ---------------------------------------------------------------- tunnels, bridges, ramps
 func _ranges(key: String) -> Array:

@@ -67,7 +67,10 @@ void fragment() {
 	BACKLIGHT = vec3(0.25) * c;
 	// keep leaf cards from thinning out in the distance (mipmaps average their alpha down),
 	// then let MSAA alpha-to-coverage smooth the cut-out edges instead of hard jaggies
-	float lod = textureQueryLod(albedo_tex, UV).y;
+	vec2 tsz = vec2(textureSize(albedo_tex, 0));
+	vec2 dx = dFdx(UV * tsz);
+	vec2 dy = dFdy(UV * tsz);
+	float lod = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6));
 	ALPHA = clamp(a.a * (1.0 + max(lod, 0.0) * 0.28), 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	ALPHA_ANTIALIASING_EDGE = 0.25;
