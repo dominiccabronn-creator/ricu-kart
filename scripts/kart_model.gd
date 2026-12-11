@@ -19,6 +19,8 @@ var driver: Node3D
 var arms: Array[Node3D] = []
 var stars: Node3D
 var fire_mat: StandardMaterial3D
+var scrape_sparks: Array[CPUParticles3D] = []
+var kerb_dust: CPUParticles3D
 
 const SHIELD_SHADER := """
 shader_type spatial;
@@ -28,6 +30,23 @@ void fragment() {
 	float f = pow(1.0 - abs(dot(NORMAL, VIEW)), 2.2);
 	ALBEDO = col.rgb * (0.25 + f * 1.8);
 	ALPHA = 0.15 + f * 0.8;
+}
+"""
+
+## exhaust flame: additive, white-hot at the nozzle fading to the turbo colour, soft at the silhouette
+const FLAME_SHADER := """
+shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled, shadows_disabled;
+uniform vec4 col : source_color = vec4(1.0, 0.5, 0.1, 1.0);
+varying float ly;
+void vertex() { ly = VERTEX.y; }
+void fragment() {
+	float t = clamp(ly / 0.75 + 0.5, 0.0, 1.0);
+	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.4);
+	float flick = 0.75 + 0.25 * sin(TIME * 55.0 + t * 18.0) * sin(TIME * 23.0);
+	vec3 c = mix(vec3(1.0, 0.96, 0.85), col.rgb, smoothstep(0.05, 0.55, t));
+	ALBEDO = c * 2.6 * flick;
+	ALPHA = clamp(edge * (1.0 - t * t) * 1.2, 0.0, 1.0);
 }
 """
 
@@ -247,9 +266,13 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	for k in 4:
 		part(cyl(0.07, 0.07, 0.38, 10), chrome, Vector3(-0.21 + k * 0.14, 0.82, -1.0), Vector3(0.3, 0, 0))
 	part(cyl(0.15, 0.19, 0.22, 14), chrome, Vector3(0, 0.88, -0.78))
+	var flame_m := ShaderMaterial.new()
+	var flame_sh := Shader.new()
+	flame_sh.code = FLAME_SHADER
+	flame_m.shader = flame_sh
 	for s in [-1.0, 1.0]:
 		part(cyl(0.08, 0.1, 0.62, 12), chrome, Vector3(s * 0.27, 0.66, -1.38), Vector3(PI / 2 - 0.12, 0, 0))
-		var fl := part(cyl(0.001, 0.14, 0.75, 10), emissive(Color(1.0, 0.55, 0.1), 6.0), Vector3(s * 0.27, 0.72, -1.88), Vector3(-PI / 2 - 0.12, 0, 0), Vector3.ONE, null, false)
+		var fl := part(cyl(0.02, 0.16, 0.75, 14), flame_m, Vector3(s * 0.27, 0.72, -1.88), Vector3(-PI / 2 - 0.12, 0, 0), Vector3.ONE, null, false)
 		fl.visible = false
 		flames.append(fl)
 		var core := MeshInstance3D.new()
@@ -536,12 +559,18 @@ func _effects() -> void:
 	fire.emitting = false
 	fire.amount = 30
 	fire.lifetime = 0.3
-	var fm := SphereMesh.new()
-	fm.radius = 0.1
-	fm.height = 0.2
-	fm.radial_segments = 6
-	fm.rings = 3
-	fire_mat = emissive(Color(1, 0.5, 0.1), 5.0)
+	# soft additive puffs instead of solid balls
+	var fm := QuadMesh.new()
+	fm.size = Vector2(0.42, 0.42)
+	fire_mat = StandardMaterial3D.new()
+	fire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fire_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fire_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fire_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	fire_mat.albedo_texture = load("res://assets/sprites/smoke.png")
+	fire_mat.vertex_color_use_as_albedo = true
+	fire_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	fire_mat.disable_receive_shadows = true
 	fm.material = fire_mat
 	fire.mesh = fm
 	fire.position = Vector3(0, 0.68, -1.75)
@@ -560,6 +589,50 @@ func _effects() -> void:
 	fire.color_ramp = fg
 	fire.local_coords = false
 	body.add_child(fire)
+	# bright sparks where the kart's side rubs a wall or barrier
+	var scm := emissive(Color(1.0, 0.75, 0.3), 6.0)
+	for sd in [-1.0, 1.0]:
+		var sp := CPUParticles3D.new()
+		sp.emitting = false
+		sp.amount = 28
+		sp.lifetime = 0.4
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.04, 0.04, 0.22)
+		bm.material = scm
+		sp.mesh = bm
+		sp.position = Vector3(sd * 1.0, 0.35, 0.3)
+		sp.direction = Vector3(sd * 0.4, 0.7, -1.0)
+		sp.spread = 40.0
+		sp.initial_velocity_min = 4.0
+		sp.initial_velocity_max = 9.0
+		sp.gravity = Vector3(0, -16, 0)
+		sp.particle_flag_align_y = true
+		sp.local_coords = false
+		body.add_child(sp)
+		scrape_sparks.append(sp)
+	# light grit kicked up by the tyres when they run over the kerb
+	kerb_dust = CPUParticles3D.new()
+	kerb_dust.emitting = false
+	kerb_dust.amount = 14
+	kerb_dust.lifetime = 0.5
+	var dq := QuadMesh.new()
+	dq.size = Vector2(0.45, 0.45)
+	dq.material = sm
+	kerb_dust.mesh = dq
+	kerb_dust.position = Vector3(0, 0.15, -0.8)
+	kerb_dust.direction = Vector3(0, 0.6, -1)
+	kerb_dust.spread = 30.0
+	kerb_dust.initial_velocity_min = 1.0
+	kerb_dust.initial_velocity_max = 2.5
+	kerb_dust.gravity = Vector3(0, 0.5, 0)
+	kerb_dust.scale_amount_min = 0.5
+	kerb_dust.scale_amount_max = 1.2
+	var dg := Gradient.new()
+	dg.set_color(0, Color(0.95, 0.9, 0.8, 0.45))
+	dg.set_color(1, Color(0.95, 0.9, 0.8, 0.0))
+	kerb_dust.color_ramp = dg
+	kerb_dust.local_coords = false
+	body.add_child(kerb_dust)
 
 const FIRE_COLS := [Color(1.0, 0.55, 0.1), Color(1.0, 0.28, 0.08), Color(1.0, 0.62, 0.12), Color(0.35, 0.8, 1.0)]
 
@@ -569,13 +642,12 @@ func set_fire(lvl: int, on: bool) -> void:
 	for f in flames:
 		f.visible = on
 		if on:
-			var mt: StandardMaterial3D = f.material_override
-			mt.albedo_color = c
-			mt.emission = c
+			var mt = f.material_override
+			if mt is ShaderMaterial:
+				mt.set_shader_parameter("col", c)
 			f.scale = Vector3(1.0 + lvl * 0.15, (0.8 + randf() * 0.7) * (1.0 + lvl * 0.25), 1.0 + lvl * 0.15)
 	if fire_mat:
-		fire_mat.albedo_color = c
-		fire_mat.emission = c
+		fire_mat.albedo_color = c.lerp(Color.WHITE, 0.25)
 
 func set_spark_level(lv: int, on: bool) -> void:
 	for p in sparks:
@@ -588,3 +660,14 @@ func set_spark_level(lv: int, on: bool) -> void:
 			c = Color(1.0, 0.5, 0.1)
 		spark_mat.albedo_color = c
 		spark_mat.emission = c
+
+## sparks on the side touching a border (side: -1 left, 1 right, 0 none)
+func set_scrape(side: int) -> void:
+	for i in scrape_sparks.size():
+		scrape_sparks[i].emitting = side != 0 and (i == 0) == (side < 0)
+
+func set_kerb_dust(side: int) -> void:
+	if kerb_dust:
+		kerb_dust.emitting = side != 0
+		if side != 0:
+			kerb_dust.position.x = side * 0.85

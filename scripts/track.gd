@@ -227,6 +227,11 @@ func idx_at(f: float) -> int:
 func pos_at(i: int, lat: float, up := 0.0) -> Vector3:
 	return Vector3(px[i] + nx[i] * lat, py[i] + up, pz[i] + nz[i] * lat)
 
+## lateral distance from the centre line to the inner face of the border (road + kerbs are drivable)
+const KERB_W := 1.3
+func wall_half() -> float:
+	return half + KERB_W
+
 func off_track(x: float, z: float, margin: float) -> bool:
 	var m2 := margin * margin
 	for i in range(0, N, 3):
@@ -354,6 +359,7 @@ uniform vec4 sun_col : source_color;
 uniform vec4 cloud_col : source_color;
 uniform float cloud_amount = 0.5;
 uniform float stars = 0.0;
+uniform float aurora = 0.0;
 uniform sampler2D cloud_noise : repeat_enable, filter_linear_mipmap;
 float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void sky() {
@@ -367,6 +373,23 @@ void sky() {
 		vec3 cell = floor(d * 260.0);
 		float h1 = hash3(cell);
 		col += vec3(0.9, 0.95, 1.0) * step(0.9975, h1) * stars * smoothstep(0.02, 0.3, d.y) * (0.6 + 0.4 * sin(TIME * 2.0 + h1 * 60.0));
+	}
+	if (aurora > 0.0 && d.y > 0.0) {
+		// northern lights over one half of the sky: two thin waving curtains with vertical streaks,
+		// green at the bottom fading to violet on top
+		vec2 au = d.xz / (d.y + 0.35);
+		float hgt = smoothstep(0.04, 0.16, d.y) * (1.0 - smoothstep(0.35, 0.7, d.y));
+		float side = smoothstep(-0.85, 0.15, dot(normalize(d.xz + vec2(0.0001)), vec2(0.6, -0.8)));
+		float glow = 0.0;
+		for (int k = 0; k < 2; k++) {
+			float fk = float(k);
+			float w = au.y * 0.5 + fk * 0.6 + sin(au.x * 0.9 + TIME * 0.12 + fk * 2.1) * 0.28 + sin(au.x * 2.3 - TIME * 0.09) * 0.08;
+			float band = exp(-pow(w + 0.6, 2.0) * 28.0);
+			float rays = texture(cloud_noise, vec2(au.x * 0.9 + fk * 0.37 + TIME * 0.004, 0.31 + fk * 0.2)).r;
+			glow += band * (0.35 + smoothstep(0.35, 0.8, rays)) * (1.0 - fk * 0.4);
+		}
+		vec3 ac = mix(vec3(0.15, 1.0, 0.55), vec3(0.55, 0.3, 1.0), smoothstep(0.15, 0.45, d.y));
+		col += ac * glow * hgt * side * aurora * 0.75;
 	}
 	if (d.y > 0.01) {
 		vec2 uv = d.xz / (d.y + 0.08) * 0.12 + vec2(TIME * 0.002, TIME * 0.001);
@@ -453,13 +476,13 @@ func _road() -> void:
 	for i in bridge_style:
 		styles[bridge_style[i]] = true
 	for st_name in styles:
-		var tex: String = {"wood": "brown_planks_03", "metal": "metal_plate", "stone": "cobblestone_floor_01"}.get(st_name, "brown_planks_03")
-		var dc: Color = {"wood": Color(0.78, 0.55, 0.36), "metal": Color(0.62, 0.64, 0.68), "stone": Color(0.76, 0.72, 0.66)}.get(st_name, Color(0.75, 0.7, 0.65))
+		var tex: String = {"wood": "brown_planks_03", "metal": "metal_plate", "stone": "cobblestone_floor_01", "candy": "concrete_tiles"}.get(st_name, "brown_planks_03")
+		var dc: Color = {"wood": Color(0.78, 0.55, 0.36), "metal": Color(0.62, 0.64, 0.68), "stone": Color(0.76, 0.72, 0.66), "candy": Color(0.93, 0.72, 0.42)}.get(st_name, Color(0.75, 0.7, 0.65))
 		var dm := _shader_mat(ROAD_SHADER, {"c1": dc, "c2": dc.darkened(0.1), "c3": dc.lightened(0.1), "paint": 0.3, "rough": 0.6 if st_name == "metal" else 0.8,
 			"ntex": _noise_tex(0.02), "rtex": _ptex(tex, "diff"), "rnrm": _ptex(tex, "nor")})
 		var this_style := func(i: int) -> bool: return deck_road.call(i) and bridge_style.get(i, "") == st_name
 		_add_mesh(_ribbon(-half - 1.3, half + 1.3, 0.03, 10.0, false, this_style, true), dm, false)
-		var under := _mat({"wood": "5a3a22", "metal": "3a3f48", "stone": "8a8478"}.get(st_name, "5a3a22"), 0.8)
+		var under := _mat({"wood": "5a3a22", "metal": "3a3f48", "stone": "8a8478", "candy": "e87aa8"}.get(st_name, "5a3a22"), 0.8)
 		under.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_add_mesh(_ribbon(-half - 1.3, half + 1.3, -0.7, 10.0, false, this_style), under, true)
 		for s in [-1.0, 1.0]:
@@ -488,7 +511,8 @@ func _road() -> void:
 	_border("barrier", in_tunnel, bd)
 	for st_name in styles:
 		var this_style := func(i: int) -> bool: return deck_road.call(i) and bridge_style.get(i, "") == st_name
-		var bb: Dictionary = {"wood": {"kind": "fence", "wood": "8a5a32"}, "metal": {"kind": "barrier"}, "stone": {"kind": "stone", "stone": "a8a090", "top": "8aa060"}}[st_name]
+		var bb: Dictionary = {"wood": {"kind": "fence", "wood": "8a5a32"}, "metal": {"kind": "barrier"}, "stone": {"kind": "stone", "stone": "a8a090", "top": "8aa060"},
+			"candy": {"kind": "barrier", "wall": "7ad0ff", "wall2": "ffffff"}}[st_name]
 		_border(bb["kind"], this_style, bb, 0.0)
 
 const BORDERS := {
@@ -507,6 +531,9 @@ const BORDERS := {
 	"castle": {"kind": "stone", "stone": "6a6672", "glow": "9a5aff", "curb": ["8a8494", "666070"]},
 	"lab": {"kind": "barrier", "curb": ["5aff3a", "1a1a1a"], "wall": "5aff3a", "wall2": "1a1a1a"},
 	"stadium": {"kind": "barrier", "curb": ["e5392b", "ffffff"], "wall": "ffffff", "wall2": "2f7de0"},
+	"sunset": {"kind": "fence", "wood": "8a5a32", "rope": true, "curb": ["f4dcb8", "cfae86"]},
+	"aurora": {"kind": "ice", "stone": "a8dcff", "top": "ffffff", "curb": ["eef7ff", "9cc4ea"]},
+	"candy": {"kind": "barrier", "curb": ["ff5a9a", "ffffff"], "wall": "ff5a9a", "wall2": "ffffff"},
 }
 
 const KERB_SHADER := """
@@ -647,9 +674,9 @@ func _border(kind: String, keep: Callable, bd: Dictionary, extra := 0.0) -> void
 				if not keep.call(i) or acc < 2.15:
 					continue
 				acc = 0.0
-				var lat: float = s * (edge + 0.55)
-				var yaw := heading_at(i) + rng.randf_range(-0.12, 0.12)
 				var sc := Vector3(rng.randf_range(1.9, 2.3), rng.randf_range(0.75, 1.1), rng.randf_range(1.0, 1.25))
+				var lat: float = s * (edge + 0.1 + sc.x * 0.5)
+				var yaw := heading_at(i) + rng.randf_range(-0.06, 0.06)
 				if kind == "ice":
 					sc.y *= 1.15
 				var tf := Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(sc), Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat))
@@ -941,7 +968,7 @@ func _terrain() -> void:
 		"glow":
 			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]) * 2.2, "nrm": _noise_tex(0.03, true, true), "speed": 0.4})
 		_:
-			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]), "nrm": _noise_tex(0.03, true, true), "speed": 1.0})
+			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]), "nrm": _noise_tex(0.03, true, true), "speed": theme.get("liq_speed", 1.0)})
 	var lq := _add_mesh(liq, lm, false)
 	lq.position = center + Vector3(0, -1.6, 0)
 
@@ -952,7 +979,7 @@ func _environment() -> void:
 	var sky := Sky.new()
 	var cloud_col: String = theme.get("cloud_col", "ffffff")
 	var cloud_amt: float = theme.get("cloud_amt", 0.45)
-	var sm := _shader_mat(SKY_SHADER, {"top": _col(theme["sky_top"]), "hor": _col(theme["sky_hor"]), "sun_col": _col(theme["sun"]), "cloud_col": _col(cloud_col), "cloud_amount": cloud_amt, "stars": theme.get("stars", 0.0), "cloud_noise": _noise_tex(0.012, true, false, 512)})
+	var sm := _shader_mat(SKY_SHADER, {"top": _col(theme["sky_top"]), "hor": _col(theme["sky_hor"]), "sun_col": _col(theme["sun"]), "cloud_col": _col(cloud_col), "cloud_amount": cloud_amt, "stars": theme.get("stars", 0.0), "aurora": theme.get("aurora", 0.0), "cloud_noise": _noise_tex(0.012, true, false, 512)})
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -996,10 +1023,17 @@ func _environment() -> void:
 	var sr: Array = theme.get("sun_rot", [-52, -35])
 	sun.rotation_degrees = Vector3(sr[0], sr[1], 0)
 	sun.shadow_enabled = true
-	var ultra := int(Game.setting("quality")) >= 3
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if ultra else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 130.0 if ultra else 75.0
-	sun.shadow_blur = 1.5
+	var q := int(Game.setting("quality"))
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q >= 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = [60.0, 85.0, 110.0, 140.0][clampi(q, 0, 3)]
+	sun.directional_shadow_split_1 = 0.08
+	sun.directional_shadow_split_2 = 0.22
+	sun.directional_shadow_split_3 = 0.5
+	sun.directional_shadow_blend_splits = q >= 2
+	sun.directional_shadow_fade_start = 0.85
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.4
+	sun.shadow_blur = 1.2
 	add_child(sun)
 
 # ---------------------------------------------------------------- decor
@@ -1185,6 +1219,52 @@ func decor_mesh(kind: String) -> ArrayMesh:
 			for k in 6:
 				parts.append([_cyl(0.001, 0.3 + k * 0.06, 1.4 + k * 0.5, 6), _tr(Vector3(cos(k * 1.1) * 0.5, 0.7 + k * 0.25, sin(k * 1.1) * 0.5), Vector3(cos(k) * 0.35, 0, sin(k) * 0.35)), k % 2])
 			return merge(parts, [_mat("5ad8ff", 0.15, 3.0), _mat("b05aff", 0.15, 3.0)], true)
+		"lantern":
+			# seaside lamp post with a glowing paper lantern
+			var parts := [[_cyl(0.07, 0.1, 3.2, 6), _tr(Vector3(0, 1.6, 0)), 0], [_box(0.9, 0.08, 0.08), _tr(Vector3(0.35, 3.15, 0)), 0],
+				[_sph(0.34, 10, 6), _tr(Vector3(0.7, 2.75, 0), Vector3.ZERO, Vector3(1, 1.3, 1)), 1], [_cyl(0.18, 0.18, 0.08, 8), _tr(Vector3(0.7, 3.2, 0)), 0]]
+			return merge(parts, [_mat("3a2a20", 0.7), _mat("ffa040", 0.5, 4.0)])
+		"cabin":
+			# snowed-in log cabin with warm windows and a chimney
+			var parts := [[_box(4.0, 2.6, 3.2), _tr(Vector3(0, 1.3, 0)), 0], [_box(0.7, 1.6, 0.7), _tr(Vector3(1.1, 3.6, 0.6)), 3]]
+			for sd in [-1.0, 1.0]:
+				parts.append([_box(4.6, 0.25, 2.3), _tr(Vector3(0, 3.25, sd * 0.85), Vector3(sd * 0.62, 0, 0)), 1])
+				parts.append([_box(0.8, 0.7, 0.1), _tr(Vector3(sd * 1.1, 1.5, 1.62)), 2])
+			parts.append([_box(0.9, 1.6, 0.1), _tr(Vector3(0, 0.8, -1.62)), 3])
+			return merge(parts, [_mat("7a4a2a", 0.85), _mat("f4f8ff", 0.6), _mat("ffc060", 0.4, 4.0), _mat("4a3a34", 0.9)])
+		"lollipop":
+			var parts := [[_cyl(0.08, 0.08, 3.0, 6), _tr(Vector3(0, 1.5, 0)), 0]]
+			for k in 4:
+				var tor := TorusMesh.new()
+				tor.inner_radius = 0.12 + k * 0.28
+				tor.outer_radius = 0.42 + k * 0.28
+				tor.rings = 24
+				tor.ring_segments = 6
+				parts.append([tor, _tr(Vector3(0, 3.6, 0), Vector3(PI / 2, 0, 0)), 1 + k % 2])
+			parts.append([_cyl(0.16, 0.16, 0.5, 10), _tr(Vector3(0, 3.6, 0), Vector3(PI / 2, 0, 0)), 2])
+			return merge(parts, [_mat("ffffff", 0.5), _mat("ff4a8a", 0.25), _mat("ffe14a", 0.25)])
+		"candycane":
+			var parts := []
+			for k in 8:
+				parts.append([_cyl(0.22, 0.22, 0.5, 10), _tr(Vector3(0, 0.25 + k * 0.5, 0)), k % 2])
+			for k in 7:
+				var a := PI * (k + 0.5) / 7.0
+				parts.append([_cyl(0.22, 0.22, 0.42, 10), _tr(Vector3(0.7 - cos(a) * 0.7, 4.0 + sin(a) * 0.7, 0), Vector3(0, 0, -a)), (k + 1) % 2])
+			return merge(parts, [_mat("e8203a", 0.25), _mat("ffffff", 0.3)])
+		"gumdrop":
+			var parts := []
+			for k in 3:
+				var p := Vector3(cos(k * 2.1) * 0.9, 0, sin(k * 2.1) * 0.9)
+				var sc := 0.8 + k * 0.25
+				parts.append([_cyl(0.45, 0.7, 0.8, 12), _tr(p + Vector3(0, 0.4, 0) * sc, Vector3.ZERO, Vector3.ONE * sc), k])
+				parts.append([_sph(0.45, 12, 6), _tr(p + Vector3(0, 0.8, 0) * sc, Vector3.ZERO, Vector3(1, 0.55, 1) * sc), k])
+			return merge(parts, [_mat("ff5a9a", 0.2), _mat("8af06a", 0.2), _mat("ffd23a", 0.2)])
+		"cupcake":
+			var parts := [[_cyl(0.95, 0.75, 1.0, 16), _tr(Vector3(0, 0.5, 0)), 0]]
+			for k in 3:
+				parts.append([_sph(1.0 - k * 0.25, 14, 7), _tr(Vector3(0, 1.15 + k * 0.42, 0), Vector3.ZERO, Vector3(1, 0.55, 1)), 1 + k % 2])
+			parts.append([_sph(0.2, 10, 6), _tr(Vector3(0, 2.25, 0)), 3])
+			return merge(parts, [_mat("7ad0ff", 0.6), _mat("fff0f6", 0.45), _mat("ff8ac0", 0.45), _mat("e8203a", 0.2)])
 		"cloud":
 			var parts := []
 			for k in 5:
@@ -1359,9 +1439,17 @@ func _grass() -> void:
 		return
 	var parts := []
 	var mats := []
-	if th == "ice":
+	var sweets: bool = theme.get("sweets", false)
+	var cols := []
+	if float(theme["snow"]) > 0.5:
 		parts = [[_sph(0.5, 8, 4), _tr(Vector3(0, 0, 0), Vector3.ZERO, Vector3(1.4, 0.45, 1.0)), 0]]
 		mats = [_mat("ffffff", 0.5)]
+	elif sweets:
+		# scattered sugar sprinkles and round sweets in many colours
+		parts = [[_cyl(0.09, 0.09, 0.5, 6), _tr(Vector3(0, 0.09, 0), Vector3(PI / 2, 0, 0)), 0], [_sph(0.16, 8, 5), _tr(Vector3(0.5, 0.14, 0.3)), 0]]
+		var sm := _mat("ffffff", 0.35)
+		sm.vertex_color_use_as_albedo = true
+		mats = [sm]
 	else:
 		parts = [[_sph(0.25, 6, 3), _tr(Vector3.ZERO, Vector3(0.4, 0.3, 0)), 0]]
 		mats = [_mat("ff6a1a", 0.6, 3.0)]
@@ -1377,7 +1465,9 @@ func _grass() -> void:
 			if not off_track(x, z, half + 1.8):
 				continue
 			tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.4)), Vector3(x, terrain_h(x, z), z)))
-	_multi("lumps", tf, false, [], mesh)
+			if sweets:
+				cols.append([Color.html("ff5a9a"), Color.html("7ad0ff"), Color.html("ffe14a"), Color.html("8af06a"), Color.html("ffffff"), Color.html("b07aff")][rng.randi() % 6])
+	_multi("lumps", tf, false, cols, mesh)
 
 ## curve chevrons, tyre stacks, flag poles, torches and extra arches
 func _trackside() -> void:
@@ -1744,6 +1834,12 @@ func _setpieces() -> void:
 			_lab()
 		"stadium":
 			_stadium()
+		"sunset":
+			_sunset()
+		"aurora":
+			_aurora()
+		"candy":
+			_candy()
 
 func _stone_mat(c: String, top := "4a5a3a", amt := 0.4) -> ShaderMaterial:
 	return _shader_mat(BORDER_SHADER, {"stone": _col(c), "top": _col(top), "top_amt": amt, "glow": Color.BLACK,
@@ -2172,6 +2268,101 @@ func _city() -> void:
 		ring.rotation = Vector3(PI / 2, atan2(tx[i], tz[i]), 0)
 		ring.scale = Vector3(1, 1, 0.7)
 		add_child(ring)
+
+## farthest open spot on the island's edge (for a landmark that must not touch the track)
+func _far_spot(margin: float) -> Vector3:
+	var best := center
+	var bd := -1.0
+	for k in 40:
+		var a := rng.randf() * TAU
+		var r := radius - 18.0
+		var p := center + Vector3(cos(a) * r, 0, sin(a) * r)
+		if off_track(p.x, p.z, half + margin):
+			var dmin := 1e9
+			for i in range(0, N, 6):
+				dmin = min(dmin, Vector2(p.x - px[i], p.z - pz[i]).length())
+			if dmin > bd:
+				bd = dmin
+				best = p
+	return Vector3(best.x, terrain_h(best.x, best.z) - 0.2, best.z)
+
+func _lighthouse(p: Vector3) -> void:
+	var lh := Node3D.new()
+	lh.position = p
+	add_child(lh)
+	for k in 6:
+		var ring := MeshInstance3D.new()
+		ring.mesh = _cyl(2.2 - k * 0.18, 2.4 - k * 0.18, 3.0, 20)
+		ring.material_override = _mat("e8392b" if k % 2 == 0 else "f4f4f4", 0.6)
+		ring.position.y = 1.5 + k * 3.0
+		lh.add_child(ring)
+	var lamp := MeshInstance3D.new()
+	lamp.mesh = _sph(1.3, 16, 10)
+	lamp.material_override = _mat("fff2b0", 0.3, 6.0)
+	lamp.position.y = 19.6
+	lh.add_child(lamp)
+	var roof := MeshInstance3D.new()
+	roof.mesh = _cone(1.8, 1.8, 16)
+	roof.material_override = _mat("2a2a2a", 0.5)
+	roof.position.y = 21.6
+	lh.add_child(roof)
+
+## points beside the track (outside the border) every `step` samples, alternating sides
+func _beside(step: int, dmin: float, dmax: float, clear: float) -> Array:
+	var out := []
+	var side := 1.0
+	for i in range(int(step / 2), N, step):
+		side = -side
+		if f_tunnel[i] or f_bridge[i]:
+			continue
+		var lat := side * rng.randf_range(dmin, dmax)
+		var x := px[i] + nx[i] * lat
+		var z := pz[i] + nz[i] * lat
+		if not off_track(x, z, half + clear):
+			continue
+		out.append(Vector3(x, terrain_h(x, z) - 0.1, z))
+	return out
+
+## seaside at dusk: sailing ships on the golden sea, a lighthouse on the far shore
+func _sunset() -> void:
+	for k in 6:
+		var a := k / 6.0 * TAU + rng.randf() * 0.4
+		var r := radius + rng.randf_range(4.0, 40.0)
+		_ship(center + Vector3(cos(a) * r, -1.9, sin(a) * r), rng.randf() * TAU, rng.randf_range(1.1, 1.7))
+	_lighthouse(_far_spot(20.0))
+	# warm lantern posts close to the kerbs light the promenade
+	var tf := []
+	for p in _beside(18, half + 3.2, half + 3.6, 2.6):
+		tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), p))
+	_multi("lantern", tf)
+
+## alpine pass at night: lit cabins in clearings and tall ice spires (the aurora is in the sky)
+func _aurora() -> void:
+	var tf := []
+	for p in _beside(70, half + 12.0, half + 22.0, 9.0):
+		tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(1.0, 1.3)), p))
+	_multi("cabin", tf)
+	var sp := []
+	for p in _beside(45, half + 20.0, half + 40.0, 16.0):
+		sp.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(3.0, 5.5)), p))
+	_multi("icecrystal", sp, false)
+
+## candy land: giant lollipops and candy canes along the track, a cupcake hill in the distance
+func _candy() -> void:
+	var lol := []
+	var cane := []
+	var k := 0
+	for p in _beside(26, half + 6.0, half + 14.0, 5.0):
+		var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(2.2, 3.2)), p)
+		if k % 2 == 0:
+			lol.append(tf)
+		else:
+			cane.append(tf)
+		k += 1
+	_multi("lollipop", lol)
+	_multi("candycane", cane)
+	var cake := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 14.0), _far_spot(30.0))
+	_multi("cupcake", [cake])
 
 func _ship(p: Vector3, yaw: float, sc: float) -> void:
 	var n := Node3D.new()

@@ -7,8 +7,8 @@ static var _mats := {}
 
 const OPAQUE_SHADER := """
 shader_type spatial;
-uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_normal = false;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float snow = 0.0;
@@ -26,7 +26,7 @@ void fragment() {
 const LEAF_SHADER := """
 shader_type spatial;
 render_mode cull_disabled;
-uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float snow = 0.0;
 uniform float wind = 1.0;
@@ -53,8 +53,13 @@ void fragment() {
 	ALBEDO = mix(c, vec3(0.93, 0.96, 1.0), s);
 	ROUGHNESS = 0.8;
 	BACKLIGHT = vec3(0.25) * c;
-	ALPHA = a.a;
+	// keep leaf cards from thinning out in the distance (mipmaps average their alpha down),
+	// then let MSAA alpha-to-coverage smooth the cut-out edges instead of hard jaggies
+	float lod = textureQueryLod(albedo_tex, UV).y;
+	ALPHA = clamp(a.a * (1.0 + max(lod, 0.0) * 0.28), 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
+	ALPHA_ANTIALIASING_EDGE = 0.25;
+	ALPHA_TEXTURE_COORDINATE = UV * vec2(textureSize(albedo_tex, 0));
 }
 """
 

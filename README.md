@@ -2,10 +2,10 @@
 
 Joc de curse cu karturi 3D pentru Android, făcut în Godot 4.4: un omagiu adus jocurilor de kart arcade de pe console, cu personaje și piste originale.
 
-## Ce conține (versiunea 0.8)
+## Ce conține (versiunea 0.13)
 
 - 9 piloți în 4 clase (Echilibrat, Accelerație, Viteză, Viraj): Ricu, Vulpița, Broscu, Ursu, Pingo, Pisi, Lupu, Bufnița, Crocu; 8 karturi în fiecare cursă
-- 15 piste tematice, cu relief și salturi: Plaja Însorită, Templul din Junglă, Vulcanul Fierbinte, Ghețarul Strălucitor (aderență redusă), plus din 0.4:
+- 18 piste tematice, cu relief și salturi: Plaja Însorită, Templul din Junglă, Vulcanul Fierbinte, Ghețarul Strălucitor (aderență redusă), plus din 0.4:
   - Canionul Roșu — tunel prin stâncă, pod de lemn cu prăpastie de sărit, bolovani care se rostogolesc, gheizer
   - Orașul Neon — traseu în opt pe timp de noapte, cu pasaj suprateran peste propria pistă și tunel luminat
   - Portul Piraților — două poduri pe apă, salt peste o spărtură în ponton, butoaie care traversează pista
@@ -17,14 +17,20 @@ Joc de curse cu karturi 3D pentru Android, făcut în Godot 4.4: un omagiu adus 
   - Castelul Bântuit (0.7) — noapte cu lună, turnuri și ziduri, poartă-tunel, pod mobil peste șanț, pendule
   - Laboratorul Nebun (0.7) — rezervoare cu lichid verde, conducte, trei hale-tunel, ciocane și guri de abur
   - Arena Turbo (0.7) — stadion cu tribune pline, reflectoare, traseu în opt cu pod și sărituri mari
+  - Golful Apusului (0.13) — promenadă pe malul mării la apus, felinare, far și corăbii, tunel prin promontoriu, ponton de lemn cu salt peste apă
+  - Vârful Aurorei (0.13) — pas de munte înzăpezit noaptea, cu aurora boreală, ninsoare, cabane luminate, tunel de gheață și pod peste prăpastie (aderență redusă)
+  - Țara Dulciurilor (0.13) — drum de ciocolată printre acadele, bastonașe și briose, tunel prin tort, pod de napolitană peste râul de ciocolată, bomboane uriașe care se rostogolesc
 - Stil grafic „cartoon” inspirat de jocurile clasice de kart: culori saturate, borduri tematice (garduri de lemn, blocuri de piatră, gheață, piatră cu lavă), borduri din piatră în loc de borduri de circuit, cutii de lemn cu „?”, cameră joasă în spatele kartului
 - Căzătura în gol te readuce pe pistă după o secundă
+- Bordurile de pe marginea drumului fac parte din pistă: poți călca pe ele fără să pierzi viteză (doar vibrează); încetinești numai când atingi delimitarea laterală (gard, blocuri, parapet), iar pierderea depinde de unghiul impactului
+- Feedback la condus: vibrații și sunet de „rumble” pe bordură, scântei și sunet de frecare la parapet, urme de cauciuc în drift și la frânare, flăcări de eșapament mai realiste, vibrație la aterizare
+- Grafică: texturi cu mipmap-uri și filtrare anizotropă (fără pâlpâire la distanță), MSAA mai bun, frunziș cu margini netezite, umbre mai fine pe setările Echilibrată/Maximă
 - Power slide în stilul kart-urilor clasice: ține DRIFT, bara turbo se umple, apasă TURBO (sau eliberează și reapasă DRIFT) în fereastra galbenă/roșie; până la 3 turbo pe viraj, „PERFECT”, rateu dacă aștepți prea mult
 - Trepte de foc la eșapament (roșu, portocaliu, albastru), rezerve de turbo care prelungesc viteza, salt turbo la aterizare, turbo la start, plăci de accelerare
 - 10 fructe fac armele SUPER (rachetă mai precisă, explozii mai mari, scut și turbo mai lungi)
 - 9 obiecte: rachetă cu urmărire, bombă, ladă TNT, poțiune, scut, turbo, Ceasul (încetinește pe toți), Sfera (vânează liderul), Spiritul frunzei (invincibilitate)
 - Feedback: vitezometru, bară turbo și rezerve, mesaje PERFECT / RATEU / SALT TURBO, vibrații, piloți animați (se apleacă în viraje, se bucură, amețesc când sunt loviți), podium la final
-- Moduri: cursă rapidă, Cupa Fructului, Cupa Aventurii, Cupa Campionilor, Cupa Legendelor și Cupa Nopții (câte 4 piste, puncte), contra cronometru cu fantomă salvată
+- Moduri: cursă rapidă, Cupa Fructului, Cupa Aventurii, Cupa Campionilor, Cupa Legendelor, Cupa Nopții și Cupa Stelelor (câte 4 piste, puncte), contra cronometru cu fantomă salvată
 - Joystick tactil și butoane, tastatură și gamepad; salvare locală a recordurilor
 
 ## Instalare pe telefon

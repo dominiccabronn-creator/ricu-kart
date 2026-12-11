@@ -79,6 +79,9 @@ func _run_test() -> void:
 			for k in race.karts:
 				ks.append("%s L%d i%d %s" % [k.ch["name"], k.lap, k.idx, "F" if k.fin else ""])
 			print("T=%.1f state=%s %s" % [race.race_t, race.state, ", ".join(ks)])
+			if test.has("probe"):
+				var p := race.player
+				print("  player speed %.1f lat %.2f kerb %.2f wall %s scrape %.2f" % [p.s, p.lat, p.on_kerb, p.wall_c, p.scrape])
 		if test.has("shot"):
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png("%s_%d.png" % [test["shot"], i])
@@ -180,8 +183,16 @@ func _process(dt: float) -> void:
 func _apply_quality(tr: Track) -> void:
 	var q: int = Game.setting("quality")
 	var vp := get_viewport()
-	vp.scaling_3d_scale = [0.7, 0.85, 1.0, 1.0][q]
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X][q]
+	# render close to native resolution (FSR 1 sharpening where the Forward+ renderer allows it)
+	# and a small negative mip bias so road/grass textures stay crisp at grazing angles
+	vp.scaling_3d_scale = [0.75, 0.9, 1.0, 1.0][q]
+	var fsr_ok := RenderingServer.get_current_rendering_method() == "forward_plus" and vp.scaling_3d_scale < 1.0
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if fsr_ok else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.fsr_sharpness = 0.3
+	vp.texture_mipmap_bias = [0.0, -0.25, -0.4, -0.5][q]
+	vp.msaa_3d = [Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X, Viewport.MSAA_4X][q]
+	vp.mesh_lod_threshold = [2.0, 1.0, 0.6, 0.4][q]
+	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096, 4096][q], true)
 	if tr and tr.sun:
 		tr.sun.shadow_enabled = q > 0
 		tr.env.glow_enabled = q > 0
@@ -365,7 +376,7 @@ func show_tracks() -> void:
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 10)
 	scroll.add_child(grid)
-	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a", "6a3aa0", "2a9a5a", "e5392b"]
+	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a", "6a3aa0", "2a9a5a", "e5392b", "e8742a", "2a8ab0", "e04a8a"]
 	for i in TrackData.TRACKS.size():
 		var td: Dictionary = TrackData.TRACKS[i]
 		var best: float = Game.data["best"].get(str(i), 0.0)
@@ -396,7 +407,7 @@ func show_cups() -> void:
 	grid.add_theme_constant_override("h_separation", 24)
 	grid.add_theme_constant_override("v_separation", 12)
 	v.add_child(grid)
-	var ccols := ["e5392b", "c8643c", "8e44c4", "2f9e44", "4a3a9a"]
+	var ccols := ["e5392b", "c8643c", "8e44c4", "2f9e44", "4a3a9a", "e8742a"]
 	for ci in Game.CUPS.size():
 		var cup: Dictionary = Game.CUPS[ci]
 		var names := []
