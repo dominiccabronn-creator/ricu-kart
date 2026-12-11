@@ -275,5 +275,5 @@ const THEMES := {
 		"road_tex": "concrete_tiles", "ground_tex": "snow_field_aerial", "rock_tex": "aerial_rocks_02", "shore_tex": "dense_sand",
 		"sky_top": "5aaeff", "sky_hor": "ffd8f0", "fog": "ffd8f0", "sun": "fff4f8", "sun_e": 1.25, "amb": 0.55,
 		"ground": ["ffb0d4", "f898c4", "ffc8e0"], "road": ["7a4426", "683820", "8e5434"], "skirt": ["c87aa0", "a86088", "d890b0"],
-		"liquid": "water", "liq_col": ["3a1a0a", "8a4a24"], "liq_speed": 0.25, "wall": "ff6fa8", "wall2": "ffffff"},
+		"liquid": "water", "liq_col": ["3a1a0a", "8a4a24"], "liq_speed": 0.25, "liq_gloss": 0.3, "wall": "ff6fa8", "wall2": "ffffff"},
 }

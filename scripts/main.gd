@@ -52,6 +52,9 @@ func _ready() -> void:
 			race.player.place(tr, i, float(test.get("lat", "0")))
 			race.cam_yaw = race.player.h
 			race._snap_cam()
+	if test.has("view") and race:
+		var v: PackedFloat64Array = PackedFloat64Array(Array(test["view"].split(",")).map(func(x): return float(x)))
+		race.test_view = Array(v)
 	if test.has("scale"):
 		Engine.time_scale = float(test["scale"])
 	if test.has("secs"):
@@ -82,6 +85,7 @@ func _run_test() -> void:
 			if test.has("probe"):
 				var p := race.player
 				print("  player speed %.1f lat %.2f kerb %.2f wall %s scrape %.2f" % [p.s, p.lat, p.on_kerb, p.wall_c, p.scrape])
+				print("  frame: %d draw calls, %d objects, %d primitives" % [RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
 		if test.has("shot"):
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png("%s_%d.png" % [test["shot"], i])

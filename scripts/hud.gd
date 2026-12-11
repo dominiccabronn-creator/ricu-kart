@@ -42,13 +42,23 @@ void fragment() {
 	vec2 p = UV * vec2(5.0, 3.0);
 	vec2 i = floor(p);
 	float d = 9.0;
-	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+	vec2 hl = vec2(0.0);
+	// search two cells around so big blobs are never clipped at cell borders
+	for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
 		vec2 c = i + vec2(float(x), float(y));
 		vec2 o = vec2(h(c), h(c + 7.3));
-		d = min(d, length(p - c - o) - 0.35 - 0.3 * h(c + 3.1));
+		vec2 dv = p - c - o;
+		float r = 0.35 + 0.3 * h(c + 3.1);
+		// wobbly edge
+		float wob = 0.06 * sin(atan(dv.y, dv.x) * 7.0 + h(c) * 20.0);
+		float dd = length(dv) - r - wob;
+		if (dd < d) { d = dd; hl = dv / r; }
 	}
-	float a = smoothstep(0.08, -0.05, d) * amount;
-	COLOR = vec4(vec3(0.25, 0.75, 0.2) + 0.15 * h(i), a * 0.92);
+	float a = smoothstep(0.06, -0.04, d) * amount;
+	// thicker, darker rim and a glossy highlight make it read as a wet splat
+	vec3 col = mix(vec3(0.2, 0.62, 0.16), vec3(0.32, 0.85, 0.26), smoothstep(-0.05, -0.35, d));
+	col += vec3(0.6) * smoothstep(0.35, 0.0, length(hl - vec2(-0.35, -0.4))) * step(d, 0.0);
+	COLOR = vec4(col, a * 0.94);
 }
 """
 
@@ -61,9 +71,12 @@ void fragment() {
 	p.x *= SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
 	float a = atan(p.y, p.x) / 6.28318 + 0.5;
 	float r = length(p);
-	float n = texture(noise, vec2(a * 4.0, TIME * 1.7 + r * 0.6)).r;
-	float l = smoothstep(0.62, 0.82, n) * smoothstep(0.22, 0.62, r);
-	COLOR = vec4(1.0, 0.97, 0.9, l * amount * 0.55);
+	float n = texture(noise, vec2(a * 9.0, 0.37)).r;
+	float lane = fract(a * 180.0 + n * 3.0);
+	float streak = 1.0 - smoothstep(0.0, 0.18, abs(lane - 0.5));
+	float run = texture(noise, vec2(a * 23.0, r * 1.4 - TIME * 3.2)).r;
+	float l = streak * smoothstep(0.55, 0.75, run) * smoothstep(0.3, 0.75, r);
+	COLOR = vec4(1.0, 0.98, 0.94, l * amount * 0.5);
 }
 """
 

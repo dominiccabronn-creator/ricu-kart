@@ -278,7 +278,7 @@ uniform vec4 c2 : source_color;
 uniform vec4 c3 : source_color;
 uniform float rough = 0.85;
 uniform float paint = 0.55;
-uniform vec4 lamp_col : source_color = vec4(1.0, 0.72, 0.38, 1.0);
+uniform vec4 lamp_col : source_color = vec4(1.0, 0.84, 0.62, 1.0);
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
 uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -324,6 +324,8 @@ uniform sampler2D gnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisot
 uniform sampler2D rktex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rknrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D shtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform float water_y = -1.6;
+uniform float wet = 0.0;
 varying vec3 wp;
 varying vec3 wn;
 void vertex() {
@@ -344,8 +346,14 @@ void fragment() {
 	col = mix(col, r, slope);
 	float shore = smoothstep(0.35, -0.6, wp.y + n2 * 0.4);
 	col = mix(col, texture(shtex, uv * 0.14).rgb * mix(vec3(1.0), sand.rgb * 1.5, 0.5), shore);
+	// damp, darker and shinier ground just above the waterline
+	float wl = wp.y - water_y;
+	float damp = wet * (1.0 - smoothstep(0.05, 0.8 + n2 * 0.4, wl)) * step(-0.5, wl);
+	col *= 1.0 - damp * 0.32;
+	// large-scale light/dark patches so wide fields don't look tiled
+	col *= 0.9 + 0.2 * smoothstep(0.25, 0.75, texture(ntex, uv * 0.0025).r);
 	ALBEDO = col;
-	ROUGHNESS = mix(rough, 0.95, slope);
+	ROUGHNESS = mix(mix(rough, 0.95, slope), 0.35, damp);
 	NORMAL_MAP = mix(texture(gnrm, uv * 0.11).rgb, texture(rknrm, uv * 0.07).rgb, slope);
 	NORMAL_MAP_DEPTH = 1.0;
 }
@@ -407,8 +415,16 @@ shader_type spatial;
 render_mode specular_schlick_ggx;
 uniform vec4 deep : source_color;
 uniform vec4 shallow : source_color;
+uniform vec4 sand : source_color = vec4(0.85, 0.75, 0.55, 1.0);
 uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap;
+uniform sampler2D hmap : filter_linear, repeat_disable;
+uniform vec2 h_origin = vec2(0.0);
+uniform float h_size = 1.0;
+uniform float h_lo = -8.0;
+uniform float h_hi = 6.0;
+uniform float foam = 1.0;
 uniform float speed = 1.0;
+uniform float gloss = 1.0;
 varying vec3 wp;
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -418,13 +434,28 @@ void fragment() {
 	vec2 uv = wp.xz * 0.025;
 	vec3 a = texture(nrm, uv + vec2(TIME * 0.02, TIME * 0.013) * speed).rgb;
 	vec3 b = texture(nrm, uv * 1.7 - vec2(TIME * 0.017, -TIME * 0.011) * speed).rgb;
-	NORMAL_MAP = normalize(a + b - 1.0) * 0.5 + 0.5;
+	vec3 c = texture(nrm, uv * 5.3 + vec2(TIME * 0.05, TIME * 0.03) * speed).rgb;
+	NORMAL_MAP = normalize(a + b + c * 0.6 - 1.3) * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = 1.0;
+	// water depth from the terrain heightmap baked when the track was built
+	vec2 huv = (wp.xz - h_origin) / h_size;
+	float inside = step(abs(huv.x - 0.5), 0.499) * step(abs(huv.y - 0.5), 0.499);
+	float ground = mix(h_lo, h_hi, texture(hmap, clamp(huv, 0.0, 1.0)).r);
+	float d = mix(8.0, wp.y - ground, inside);
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	ALBEDO = mix(deep.rgb, shallow.rgb, 0.35 + fres * 0.5);
-	ROUGHNESS = 0.06;
-	SPECULAR = 0.8;
-	EMISSION = shallow.rgb * fres * 0.25;
+	vec3 col = mix(shallow.rgb * 1.1, deep.rgb, smoothstep(0.2, 4.0, d));
+	// the sandy bottom shows through in the shallows
+	col = mix(sand.rgb * 0.8, col, smoothstep(0.0, 0.9, d) * 0.85 + 0.15);
+	col = mix(col, shallow.rgb, fres * 0.45);
+	// shoreline foam: a fringe that laps in and out with a little noise
+	float fn = c.g;
+	float band = 1.0 - smoothstep(0.0, 0.35 + fn * 0.45, d);
+	float lap = 0.5 + 0.5 * sin(d * 10.0 - TIME * 2.4 * speed + fn * 7.0);
+	float f = clamp(band * (0.45 + 0.55 * lap) + band * band * 0.4, 0.0, 1.0) * foam * step(-0.4, d);
+	ALBEDO = mix(col, vec3(0.97, 0.98, 1.0), f * 0.9);
+	ROUGHNESS = mix(mix(0.3, 0.05, gloss), 0.75, f);
+	SPECULAR = mix(0.8 * gloss, 0.3, f);
+	EMISSION = shallow.rgb * fres * 0.2 * gloss;
 }
 """
 
@@ -433,17 +464,88 @@ shader_type spatial;
 uniform vec4 hot : source_color;
 uniform vec4 crust : source_color;
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
+uniform sampler2D hmap : filter_linear, repeat_disable;
+uniform vec2 h_origin = vec2(0.0);
+uniform float h_size = 1.0;
+uniform float h_lo = -8.0;
+uniform float h_hi = 6.0;
 varying vec3 wp;
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; VERTEX.y += sin(wp.x * 0.05 + TIME) * 0.15; }
 void fragment() {
 	vec2 uv = wp.xz * 0.01;
 	float n = texture(ntex, uv + vec2(TIME * 0.01, TIME * 0.007)).r;
 	float n2 = texture(ntex, uv * 2.3 - vec2(TIME * 0.012, 0.0)).r;
+	float n3 = texture(ntex, uv * 7.0 + vec2(0.0, TIME * 0.02)).r;
 	float h = smoothstep(0.42, 0.7, n * 0.6 + n2 * 0.5);
-	vec3 c = mix(vec3(0.12, 0.05, 0.04), crust.rgb, 0.0);
-	ALBEDO = mix(vec3(0.15, 0.06, 0.04), hot.rgb, h);
-	EMISSION = mix(hot.rgb * 0.6, crust.rgb * 3.0, h) * (0.6 + 0.4 * sin(TIME * 2.0 + n * 10.0));
-	ROUGHNESS = 0.6;
+	// thin glowing cracks between dark cooled plates
+	float crack = 1.0 - smoothstep(0.0, 0.06, abs(n3 - 0.5));
+	vec2 huv = (wp.xz - h_origin) / h_size;
+	float inside = step(abs(huv.x - 0.5), 0.499) * step(abs(huv.y - 0.5), 0.499);
+	float d = mix(8.0, wp.y - mix(h_lo, h_hi, texture(hmap, clamp(huv, 0.0, 1.0)).r), inside);
+	float rim = 1.0 - smoothstep(0.0, 0.9, d);
+	float hot_amt = clamp(h + crack * 0.7 + rim, 0.0, 1.0);
+	ALBEDO = mix(vec3(0.09, 0.04, 0.035), hot.rgb, hot_amt);
+	float pulse = 0.65 + 0.35 * sin(TIME * 2.0 + n * 10.0);
+	EMISSION = (mix(hot.rgb * 0.35, crust.rgb * 3.0, h) + crust.rgb * crack * 2.0 + vec3(1.0, 0.85, 0.5) * rim * 3.0) * pulse;
+	ROUGHNESS = mix(0.85, 0.5, hot_amt);
+}
+"""
+
+## cloth pennant: tapers to a point, ripples in the wind (more at the free end), colour per instance (sRGB)
+const FLAG_SHADER := """
+shader_type spatial;
+render_mode cull_disabled;
+varying vec3 col;
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	float ph = o.x * 0.37 + o.z * 0.21;
+	float u = UV.x;
+	VERTEX.z += sin(u * 5.5 - TIME * 7.0 + ph) * 0.13 * u + sin(u * 11.0 - TIME * 11.0 + ph) * 0.03 * u;
+	VERTEX.y -= u * u * 0.08;
+	col = pow(COLOR.rgb, vec3(2.2));
+}
+void fragment() {
+	if (abs(UV.y - 0.5) > 0.5 * (1.0 - UV.x * 0.9)) { discard; }
+	float fold = 0.85 + 0.15 * sin(UV.x * 5.5 - TIME * 7.0);
+	ALBEDO = col * fold;
+	ROUGHNESS = 0.75;
+	BACKLIGHT = col * 0.4;
+}
+"""
+
+## tunnel lining: rock/concrete lit in pools under the ceiling lamps (same spacing as the road pools),
+## dark between them, optional neon strips along the walls
+const TUNNEL_SHADER := """
+shader_type spatial;
+render_mode cull_disabled;
+uniform vec4 tint : source_color;
+uniform vec4 lamp : source_color;
+uniform vec4 strip : source_color;
+uniform float strip_amt = 0.0;
+uniform sampler2D tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+varying vec3 wp;
+varying vec3 wn;
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	vec3 bw = pow(abs(wn), vec3(4.0));
+	bw /= (bw.x + bw.y + bw.z);
+	vec3 t = texture(tex, wp.zy * 0.12).rgb * bw.x + texture(tex, wp.xz * 0.12).rgb * bw.y + texture(tex, wp.xy * 0.12).rgb * bw.z;
+	vec3 col = t * tint.rgb;
+	float pool = pow(0.5 + 0.5 * cos(UV.y * 6.28318 * 1.25), 4.0);
+	float up = sin(UV.x * 3.14159);
+	// lamps hang from the crown: bright pools near the top that fade down the walls
+	float lit = pool * (0.45 + 0.55 * up) * 1.6 + 0.3 + 0.25 * up;
+	float edge = abs(UV.x - 0.5) * 2.0;
+	float st = strip_amt * (1.0 - smoothstep(0.0, 0.015, abs(edge - 0.82)));
+	ALBEDO = col * 0.7;
+	ROUGHNESS = 0.92;
+	NORMAL_MAP = texture(nrm, wp.xz * 0.12 + wp.y * 0.05).rgb;
+	// dark rock still catches some lamp light
+	EMISSION = max(col, tint.rgb * 0.22) * mix(vec3(1.0), lamp.rgb, 0.6) * lit + strip.rgb * st * 2.5;
 }
 """
 
@@ -456,7 +558,9 @@ void fragment() {
 	float y = fract(UV.y * 3.0 + TIME * 2.5);
 	float chev = step(abs(UV.x - 0.5) * 1.3, y - 0.2) * step(y, abs(UV.x - 0.5) * 1.3 + 0.55);
 	vec3 col = mix(a.rgb, b.rgb, chev);
-	ALBEDO = col * 2.2;
+	float rim = 1.0 - step(0.05, UV.x) * step(UV.x, 0.95) * step(0.03, UV.y) * step(UV.y, 0.97);
+	col = mix(col, vec3(0.12, 0.1, 0.08), rim);
+	ALBEDO = col * 1.35;
 	float edge = step(0.06, UV.x) * step(UV.x, 0.94);
 	ALPHA = 0.92;
 }
@@ -854,7 +958,7 @@ func _add_mesh(m: Mesh, mat: Material, shadow: bool) -> MeshInstance3D:
 
 # ---------------------------------------------------------------- terrain & liquid
 var tgrid := PackedFloat32Array()
-var tres := 96
+var tres := 128
 var tsize := 1.0
 var torigin := Vector2.ZERO
 var hill_noise := FastNoiseLite.new()
@@ -953,12 +1057,14 @@ func _terrain() -> void:
 		"rough": 0.5 if def["theme"] == "ice" else 0.92,
 		"ntex": _noise_tex(0.015), "gtex": _ptex(theme["ground_tex"], "diff"), "gnrm": _ptex(theme["ground_tex"], "nor"),
 		"rktex": _ptex(theme["rock_tex"], "diff"), "rknrm": _ptex(theme["rock_tex"], "nor"), "shtex": _ptex(theme["shore_tex"], "diff")})
+	gm.set_shader_parameter("wet", 1.0 if theme["liquid"] in ["water", "glow"] else 0.0)
 	var gi := _add_mesh(st.commit(), gm, false)
 	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var liq := PlaneMesh.new()
 	liq.size = Vector2(radius * 9.0, radius * 9.0)
 	liq.subdivide_width = 60
 	liq.subdivide_depth = 60
+	var hm := _height_texture()
 	var lm: Material
 	match theme["liquid"]:
 		"lava":
@@ -969,8 +1075,27 @@ func _terrain() -> void:
 			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]) * 2.2, "nrm": _noise_tex(0.03, true, true), "speed": 0.4})
 		_:
 			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]), "nrm": _noise_tex(0.03, true, true), "speed": theme.get("liq_speed", 1.0)})
+	if lm is ShaderMaterial:
+		for k in hm:
+			lm.set_shader_parameter(k, hm[k])
+	if lm is ShaderMaterial and theme["liquid"] != "lava":
+		lm.set_shader_parameter("sand", _col(sand_c))
+		lm.set_shader_parameter("gloss", float(theme.get("liq_gloss", 1.0)))
+		lm.set_shader_parameter("foam", 0.35 if theme["liquid"] == "ice" else (0.6 if theme["liquid"] == "glow" else 1.0))
 	var lq := _add_mesh(liq, lm, false)
 	lq.position = center + Vector3(0, -1.6, 0)
+
+## the terrain heights as a small texture so the water shader knows how deep it is everywhere
+func _height_texture() -> Dictionary:
+	var lo := -8.0
+	var hi := 6.0
+	var w := tres + 1
+	var img := Image.create(w, w, false, Image.FORMAT_L8)
+	for gz in w:
+		for gx in w:
+			var v: float = clampf((tgrid[gz * w + gx] - lo) / (hi - lo), 0.0, 1.0)
+			img.set_pixel(gx, gz, Color(v, v, v))
+	return {"hmap": ImageTexture.create_from_image(img), "h_origin": torigin - Vector2(tsize, tsize) * 0.5, "h_size": tsize * w, "h_lo": lo, "h_hi": hi}
 
 # ---------------------------------------------------------------- environment
 func _environment() -> void:
@@ -1274,22 +1399,39 @@ func decor_mesh(kind: String) -> ArrayMesh:
 			return merge(parts, [cm])
 	return merge([[_box(1, 1, 1), _tr(Vector3(0, 0.5, 0)), 0]], [_mat("ff00ff")])
 
-func _multi(kind: String, transforms: Array, shadow := true, colors := [], mesh: Mesh = null) -> void:
+const CHUNK := 90.0
+
+## instanced decor, split into square chunks so the renderer can skip (and not shadow) the ones
+## outside the camera view; vis_end > 0 also hides small things that are far away
+func _multi(kind: String, transforms: Array, shadow := true, colors := [], mesh: Mesh = null, vis_end := 0.0) -> void:
 	if transforms.is_empty():
 		return
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = not colors.is_empty()
-	mm.mesh = mesh if mesh else decor_mesh(kind)
-	mm.instance_count = transforms.size()
+	var m: Mesh = mesh if mesh else decor_mesh(kind)
+	var cells := {}
 	for i in transforms.size():
-		mm.set_instance_transform(i, transforms[i])
-		if mm.use_colors:
-			mm.set_instance_color(i, colors[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mmi)
+		var o: Vector3 = (transforms[i] as Transform3D).origin
+		var key := Vector2i(int(floor(o.x / CHUNK)), int(floor(o.z / CHUNK))) if transforms.size() > 12 else Vector2i.ZERO
+		if not cells.has(key):
+			cells[key] = []
+		cells[key].append(i)
+	for key in cells:
+		var ids: Array = cells[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = not colors.is_empty()
+		mm.mesh = m
+		mm.instance_count = ids.size()
+		for j in ids.size():
+			mm.set_instance_transform(j, transforms[ids[j]])
+			if mm.use_colors:
+				mm.set_instance_color(j, colors[ids[j]])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if vis_end > 0.0:
+			mmi.visibility_range_end = vis_end
+			mmi.visibility_range_end_margin = 10.0
+		add_child(mmi)
 
 const EXTRAS := {"beach": [], "jungle": ["pillar"], "volcano": ["crystal"], "ice": ["icecrystal", "snowman"]}
 
@@ -1435,7 +1577,7 @@ func _grass() -> void:
 		for model in place:
 			var m := Nature.mesh(model, _col(theme["tint"]), 0.0, float(theme.get("autumn", 0.0)))
 			if m:
-				_multi(model, place[model], false, [], m)
+				_multi(model, place[model], false, [], m, 115.0)
 		return
 	var parts := []
 	var mats := []
@@ -1449,6 +1591,7 @@ func _grass() -> void:
 		parts = [[_cyl(0.09, 0.09, 0.5, 6), _tr(Vector3(0, 0.09, 0), Vector3(PI / 2, 0, 0)), 0], [_sph(0.16, 8, 5), _tr(Vector3(0.5, 0.14, 0.3)), 0]]
 		var sm := _mat("ffffff", 0.35)
 		sm.vertex_color_use_as_albedo = true
+		sm.vertex_color_is_srgb = true
 		mats = [sm]
 	else:
 		parts = [[_sph(0.25, 6, 3), _tr(Vector3.ZERO, Vector3(0.4, 0.3, 0)), 0]]
@@ -1467,7 +1610,7 @@ func _grass() -> void:
 			tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.4)), Vector3(x, terrain_h(x, z), z)))
 			if sweets:
 				cols.append([Color.html("ff5a9a"), Color.html("7ad0ff"), Color.html("ffe14a"), Color.html("8af06a"), Color.html("ffffff"), Color.html("b07aff")][rng.randi() % 6])
-	_multi("lumps", tf, false, cols, mesh)
+	_multi("lumps", tf, false, cols, mesh, 115.0)
 
 ## curve chevrons, tyre stacks, flag poles, torches and extra arches
 func _trackside() -> void:
@@ -1540,6 +1683,7 @@ func _trackside() -> void:
 	tyre.ring_segments = 8
 	var tm := StandardMaterial3D.new()
 	tm.vertex_color_use_as_albedo = true
+	tm.vertex_color_is_srgb = true
 	tm.roughness = 0.75
 	tyre.material = tm
 	_multi("tyre", tyre_tf, true, tyre_col, tyre)
@@ -1553,20 +1697,17 @@ func _trackside() -> void:
 			var lat: float = s * (half + 2.9)
 			var p := Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat)
 			pole_tf.append(Transform3D(Basis.IDENTITY, p + Vector3(0, 2.2, 0)))
-			var f := Transform3D(Basis(Vector3.UP, heading_at(i) + PI * 0.5), p + Vector3(0, 3.9, 0)).translated_local(Vector3(0, 0, 0.55))
+			var f := Transform3D(Basis(Vector3.UP, heading_at(i)), p + Vector3(0, 3.9, 0)).translated_local(Vector3(0.62, 0, 0))
 			flag_tf.append(f)
 			flag_col.append(fcols[(i / 22 + (1 if s > 0 else 0)) % fcols.size()])
 	var pole := _cyl(0.05, 0.07, 4.4, 6) if urban else _cyl(0.07, 0.1, 4.4, 6)
 	pole.material = _mat("e8e8e8", 0.35, 0.0, 0.7) if urban else _mat("7a5030", 0.85)
 	_multi("pole", pole_tf, true, [], pole)
-	var flag := PrismMesh.new()
-	flag.size = Vector3(0.04, 0.9, 1.2)
-	flag.left_to_right = 0.0
-	var fm := StandardMaterial3D.new()
-	fm.vertex_color_use_as_albedo = true
-	fm.roughness = 0.6
-	fm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	flag.material = fm
+	var flag := QuadMesh.new()
+	flag.size = Vector2(1.25, 0.9)
+	flag.subdivide_width = 8
+	flag.subdivide_depth = 2
+	flag.material = _shader_mat(FLAG_SHADER)
 	_multi("flag", flag_tf, true, flag_col, flag)
 	# glowing torches for jungle temples and the volcano
 	if theme.get("torches", false):
@@ -1684,17 +1825,9 @@ func _tunnels() -> void:
 	var tr_list := _ranges("tunnels")
 	if tr_list.is_empty():
 		return
-	var rock := StandardMaterial3D.new()
-	rock.albedo_texture = _ptex(theme["rock_tex"], "diff")
-	rock.normal_enabled = true
-	rock.normal_texture = _ptex(theme["rock_tex"], "nor")
-	rock.uv1_triplanar = true
-	rock.uv1_scale = Vector3(0.12, 0.12, 0.12)
-	rock.albedo_color = _col(theme["rock_tint"])
-	rock.roughness = 0.95
-	rock.emission_enabled = true
-	rock.emission = _col(theme["rock_tint"]) * 0.12
-	rock.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var neon: bool = theme.get("neon", false)
+	var rock := _shader_mat(TUNNEL_SHADER, {"tint": _col(theme["rock_tint"]), "tex": _ptex(theme["rock_tex"], "diff"), "nrm": _ptex(theme["rock_tex"], "nor"),
+		"lamp": _col(theme["arch"][1]) if neon else Color(1.0, 0.88, 0.7), "strip": _col(theme["arch"][0]) if neon else Color(1.0, 0.6, 0.25), "strip_amt": 1.0 if neon else 0.0})
 	var W := half + 1.9
 	var H := 8.5
 	var segs := 14
@@ -1708,6 +1841,8 @@ func _tunnels() -> void:
 		var i: int = r[0]
 		while i != r[1]:
 			var j := (i + 1) % N
+			var v0 := i * seg / 10.0
+			var v1 := (i + 1) * seg / 10.0
 			for k in segs:
 				var a0 := PI * k / segs
 				var a1 := PI * (k + 1) / segs
@@ -1715,8 +1850,10 @@ func _tunnels() -> void:
 				var pa1 := Vector3(px[i] + nx[i] * W * cos(a1), py[i] - 0.3 + H * sin(a1), pz[i] + nz[i] * W * cos(a1))
 				var pb0 := Vector3(px[j] + nx[j] * W * cos(a0), py[j] - 0.3 + H * sin(a0), pz[j] + nz[j] * W * cos(a0))
 				var pb1 := Vector3(px[j] + nx[j] * W * cos(a1), py[j] - 0.3 + H * sin(a1), pz[j] + nz[j] * W * cos(a1))
-				for v in [pa0, pb0, pa1, pa1, pb0, pb1]:
-					st.add_vertex(v)
+				var quad := [[pa0, Vector2(a0 / PI, v0)], [pb0, Vector2(a0 / PI, v1)], [pa1, Vector2(a1 / PI, v0)], [pa1, Vector2(a1 / PI, v0)], [pb0, Vector2(a0 / PI, v1)], [pb1, Vector2(a1 / PI, v1)]]
+				for q in quad:
+					st.set_uv(q[1])
+					st.add_vertex(q[0])
 			if i % 8 == 0:
 				lamp_tf.append(Transform3D(Basis(Vector3.UP, heading_at(i)), Vector3(px[i], py[i] + H - 0.6, pz[i])))
 			if def["theme"] == "cave" and i % 10 == 0:
@@ -1729,7 +1866,7 @@ func _tunnels() -> void:
 				if not cover.has(key):
 					cover[key] = []
 				var sc := rng.randf_range(11.0, 16.0)
-				cover[key].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc * 1.3, sc, sc * 1.3)), Vector3(px[i], py[i] + H * 0.35, pz[i])))
+				cover[key].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc * 1.3, sc, sc * 1.3)), Vector3(px[i], py[i] + H - 0.45, pz[i])))
 			i = j
 		st.generate_normals()
 		var mi := _add_mesh(st.commit(), rock, true)
@@ -1758,7 +1895,7 @@ func _tunnels() -> void:
 		parts.append([_box(W * 2.0 - 1.0, 0.45, 0.45), _tr(Vector3(0, 7.2, 0)), 0])
 		_multi("beam", beam_tf, true, [], merge(parts, [_mat("6b4a2a", 0.85)]))
 		_multi("cavecrystal", crystal_tf, false)
-	if def["theme"] != "city":
+	if not def["theme"] in ["city", "lab"]:
 		for key in cover:
 			var m := Nature.mesh(key, _col(theme.get("mtn_tint", "8a8070")), theme.get("mtn_snow", 0.0))
 			if m:
@@ -2178,12 +2315,18 @@ void fragment() {
 	vec2 f = vec2(fract(u / 2.4), fract(wp.y / 3.0));
 	float win = step(0.18, f.x) * step(f.x, 0.82) * step(0.25, f.y) * step(f.y, 0.8) * side;
 	float h = hash(cell + floor(wp.xz * 0.01) * 17.0);
-	float lit = step(0.45, h) * win;
-	vec3 lc = mix(lit_a.rgb, lit_b.rgb, step(0.8, h));
-	ALBEDO = mix(base.rgb, vec3(0.05, 0.06, 0.1), win);
-	ROUGHNESS = mix(0.8, 0.1, win);
-	METALLIC = win * 0.5;
-	EMISSION = lc * lit * 2.6;
+	float lit = step(0.5, h) * win;
+	float bright = 0.45 + 0.85 * hash(cell * 1.7 + 3.1);
+	vec3 lc = h > 0.86 ? lit_b.rgb : (h > 0.7 ? lit_a.rgb * vec3(1.0, 0.82, 0.62) : lit_a.rgb);
+	// a mullion cross, brighter near the ceiling light, darker at the sill
+	float mull = max(step(abs(f.x - 0.5), 0.025), step(abs(f.y - 0.56), 0.02));
+	float grad = mix(0.65, 1.15, smoothstep(0.25, 0.8, f.y));
+	// facade: faint floor bands so the walls are not flat slabs
+	float band = smoothstep(0.0, 0.06, f.y) * (1.0 - smoothstep(0.94, 1.0, f.y));
+	ALBEDO = mix(base.rgb * mix(0.7, 1.0, band), vec3(0.04, 0.05, 0.08), win * (1.0 - mull));
+	ROUGHNESS = mix(0.8, 0.08, win);
+	METALLIC = win * 0.6;
+	EMISSION = lc * lit * bright * grad * (1.0 - mull) * 1.35;
 }
 """
 

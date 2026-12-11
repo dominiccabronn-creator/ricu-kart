@@ -57,6 +57,8 @@ const SKID_N := 900
 var skid_mm: MultiMesh
 var skid_i := 0
 var kerb_buzz := 0.0
+# test hook: fixed camera [track fraction, lateral offset, height, look-ahead fraction]
+var test_view := []
 
 func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, grid_order := []) -> void:
 	mode = m
@@ -98,6 +100,9 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 		karts.append(k)
 		if k.is_player:
 			player = k
+			var th: Dictionary = track.theme
+			if float(th.get("stars", 0.0)) > 0.0 or track.def["theme"] == "cave":
+				k.model.add_headlights()
 	ranked = karts.duplicate()
 	_rank()
 	if mode == "trial":
@@ -298,6 +303,11 @@ func _process(dt: float) -> void:
 	_update_fx(dt)
 	if state == "podium":
 		_podium_cam(dt)
+	elif not test_view.is_empty():
+		var i := track.idx_at(test_view[0])
+		cam.position = track.pos_at(i, test_view[1], test_view[2])
+		cam.look_at(track.pos_at(track.idx_at(test_view[0] + test_view[3]), 0.0, 1.0), Vector3.UP)
+		cam.fov = 70.0
 	else:
 		_camera(dt)
 	Sfx.set_engine(state != "done" or not player.fin, clamp(player.s / 40.0, 0.0, 1.2))
