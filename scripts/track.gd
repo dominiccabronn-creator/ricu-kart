@@ -264,7 +264,7 @@ func _col(h: String) -> Color:
 
 func _shader_mat(code: String, params := {}) -> ShaderMaterial:
 	var s := Shader.new()
-	s.code = code
+	s.code = code.replace("//#CLOUDS", Nature.CLOUD_FN)
 	var m := ShaderMaterial.new()
 	m.shader = s
 	for k in params:
@@ -282,6 +282,10 @@ uniform vec4 lamp_col : source_color = vec4(1.0, 0.84, 0.62, 1.0);
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
 uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform float caustics = 0.0;
+//#CLOUDS
+varying vec3 wp;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	vec2 tuv = vec2(UV.x * 2.0, UV.y * 1.25);
 	vec3 t = texture(rtex, tuv, 0.8).rgb;
@@ -303,6 +307,10 @@ void fragment() {
 	float pool = pow(0.5 + 0.5 * cos(UV.y * 6.28318 * 1.25), 5.0);
 	col *= mix(1.0, 0.6 + 0.9 * pool, tun);
 	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col;
+	float open_sky = 1.0 - tun;
+	col *= mix(1.0, cloud_shade(wp), open_sky);
+	float cfade = 1.0 - smoothstep(25.0, 75.0, length(wp - CAMERA_POSITION_WORLD));
+	EMISSION += vec3(0.55, 0.85, 1.0) * caustic(wp) * caustics * open_sky * 0.35 * cfade;
 	ALBEDO = col;
 	ROUGHNESS = clamp(rough - tread * 0.16, 0.2, 1.0);
 	NORMAL_MAP = texture(rnrm, tuv).rgb;
@@ -326,6 +334,8 @@ uniform sampler2D rknrm : hint_normal, repeat_enable, filter_linear_mipmap_aniso
 uniform sampler2D shtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform float water_y = -1.6;
 uniform float wet = 0.0;
+uniform float caustics = 0.0;
+//#CLOUDS
 varying vec3 wp;
 varying vec3 wn;
 void vertex() {
@@ -352,6 +362,9 @@ void fragment() {
 	col *= 1.0 - damp * 0.32;
 	// large-scale light/dark patches so wide fields don't look tiled
 	col *= 0.9 + 0.2 * smoothstep(0.25, 0.75, texture(ntex, uv * 0.0025).r);
+	col *= cloud_shade(wp);
+	float cfade = 1.0 - smoothstep(25.0, 75.0, length(wp - CAMERA_POSITION_WORLD));
+	EMISSION = vec3(0.55, 0.85, 1.0) * caustic(wp) * caustics * 0.4 * cfade;
 	ALBEDO = col;
 	ROUGHNESS = mix(mix(rough, 0.95, slope), 0.35, damp);
 	NORMAL_MAP = mix(texture(gnrm, uv * 0.11).rgb, texture(rknrm, uv * 0.07).rgb, slope);
@@ -459,6 +472,38 @@ void fragment() {
 }
 """
 
+## sea of clouds below a floating island: billowing white with soft shading, thicker against the cliffs
+const CLOUDSEA_SHADER := """
+shader_type spatial;
+render_mode diffuse_lambert_wrap, specular_disabled;
+uniform vec4 shade : source_color;
+uniform vec4 lit : source_color;
+uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
+uniform sampler2D hmap : filter_linear, repeat_disable;
+uniform vec2 h_origin = vec2(0.0);
+uniform float h_size = 1.0;
+uniform float h_lo = -8.0;
+uniform float h_hi = 6.0;
+varying vec3 wp;
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	VERTEX.y += (texture(ntex, wp.xz * 0.004 + vec2(TIME * 0.002, 0.0)).r - 0.5) * 3.0;
+}
+void fragment() {
+	vec2 uv = wp.xz * 0.006;
+	float n = texture(ntex, uv + vec2(TIME * 0.004, TIME * 0.002)).r * 0.6 + texture(ntex, uv * 3.1 - vec2(TIME * 0.006, 0.0)).r * 0.4;
+	float puff = smoothstep(0.3, 0.8, n);
+	vec2 huv = (wp.xz - h_origin) / h_size;
+	float inside = step(abs(huv.x - 0.5), 0.499) * step(abs(huv.y - 0.5), 0.499);
+	float d = mix(8.0, wp.y - mix(h_lo, h_hi, texture(hmap, clamp(huv, 0.0, 1.0)).r), inside);
+	float rim = 1.0 - smoothstep(0.0, 2.5, d);
+	ALBEDO = mix(shade.rgb * 0.82, lit.rgb, clamp(puff + rim * 0.5, 0.0, 1.0));
+	ROUGHNESS = 1.0;
+	EMISSION = lit.rgb * (0.08 + puff * 0.14);
+	BACKLIGHT = vec3(0.4);
+}
+"""
+
 const LAVA_SHADER := """
 shader_type spatial;
 uniform vec4 hot : source_color;
@@ -510,6 +555,27 @@ void fragment() {
 	ALBEDO = col * fold;
 	ROUGHNESS = 0.75;
 	BACKLIGHT = col * 0.4;
+}
+"""
+
+## seaweed fronds waving in the current: the sway grows with height
+const KELP_SHADER := """
+shader_type spatial;
+render_mode cull_disabled;
+varying float hgt;
+void vertex() {
+	hgt = VERTEX.y;
+	vec3 o = MODEL_MATRIX[3].xyz;
+	float ph = o.x * 0.3 + o.z * 0.17;
+	float k = max(VERTEX.y, 0.0);
+	VERTEX.x += sin(TIME * 1.1 + ph + VERTEX.y * 0.6) * 0.045 * k * k * 0.25;
+	VERTEX.z += cos(TIME * 0.8 + ph + VERTEX.y * 0.4) * 0.03 * k * k * 0.25;
+}
+void fragment() {
+	vec3 c = mix(vec3(0.16, 0.36, 0.1), vec3(0.5, 0.75, 0.25), clamp(hgt / 7.0, 0.0, 1.0));
+	ALBEDO = c;
+	ROUGHNESS = 0.6;
+	BACKLIGHT = c * 0.6;
 }
 """
 
@@ -571,7 +637,8 @@ func _road() -> void:
 	var road_mat := _shader_mat(ROAD_SHADER, {
 		"c1": _col(theme["road"][0]), "c2": _col(theme["road"][1]), "c3": _col(theme["road"][2]),
 		"rough": 0.45 if def["theme"] == "ice" else 0.85,
-		"ntex": _noise_tex(0.02), "rtex": _ptex(theme["road_tex"], "diff"), "rnrm": _ptex(theme["road_tex"], "nor")})
+		"ntex": _noise_tex(0.02), "rtex": _ptex(theme["road_tex"], "diff"), "rnrm": _ptex(theme["road_tex"], "nor"),
+		"caustics": float(theme.get("caustics", 0.0))})
 	var solid := func(i: int) -> bool: return f_gap[i] == 0 and f_gap[(i + 1) % N] == 0
 	var ground_road := func(i: int) -> bool: return solid.call(i) and f_bridge[i] == 0
 	var deck_road := func(i: int) -> bool: return solid.call(i) and f_bridge[i] == 1
@@ -639,6 +706,9 @@ const BORDERS := {
 	"sunset": {"kind": "fence", "wood": "8a5a32", "rope": true, "curb": ["f4dcb8", "cfae86"]},
 	"aurora": {"kind": "ice", "stone": "a8dcff", "top": "ffffff", "curb": ["eef7ff", "9cc4ea"]},
 	"candy": {"kind": "barrier", "curb": ["ff5a9a", "ffffff"], "wall": "ff5a9a", "wall2": "ffffff"},
+	"reef": {"kind": "stone", "stone": "d8b8a0", "top": "ff8a80", "curb": ["f0e2c4", "d6c4a2"]},
+	"skyland": {"kind": "stone", "stone": "f0ece2", "top": "8ac060", "curb": ["fff8ea", "e2dac6"]},
+	"sakura": {"kind": "fence", "wood": "c8342a", "curb": ["e4dccb", "c8c0ae"]},
 }
 
 const KERB_SHADER := """
@@ -678,6 +748,7 @@ uniform float rough = 0.9;
 uniform float ice = 0.0;
 uniform sampler2D tex : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap;
+//#CLOUDS
 varying vec3 wp;
 varying vec3 wn;
 varying float ly;
@@ -695,7 +766,7 @@ void fragment() {
 	float tp = smoothstep(0.55, 0.85, wn.y) * top_amt;
 	col = mix(col, top.rgb * (0.7 + tl * 0.6), tp);
 	col *= mix(0.55, 1.0, smoothstep(-0.3, 0.35, ly));
-	ALBEDO = col;
+	ALBEDO = col * cloud_shade(wp);
 	ROUGHNESS = mix(rough, 0.95, tp);
 	SPECULAR = mix(0.5, 0.9, ice);
 	RIM = ice * 0.8;
@@ -1057,7 +1128,8 @@ func _terrain() -> void:
 		"sand": _col(sand_c), "rock": _col(rock_c),
 		"rough": 0.5 if def["theme"] == "ice" else 0.92,
 		"ntex": _noise_tex(0.015), "gtex": _ptex(theme["ground_tex"], "diff"), "gnrm": _ptex(theme["ground_tex"], "nor"),
-		"rktex": _ptex(theme["rock_tex"], "diff"), "rknrm": _ptex(theme["rock_tex"], "nor"), "shtex": _ptex(theme["shore_tex"], "diff")})
+		"rktex": _ptex(theme["rock_tex"], "diff"), "rknrm": _ptex(theme["rock_tex"], "nor"), "shtex": _ptex(theme["shore_tex"], "diff"),
+		"caustics": float(theme.get("caustics", 0.0))})
 	gm.set_shader_parameter("wet", 1.0 if theme["liquid"] in ["water", "glow"] else 0.0)
 	var gi := _add_mesh(st.commit(), gm, false)
 	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -1072,6 +1144,8 @@ func _terrain() -> void:
 			lm = _shader_mat(LAVA_SHADER, {"hot": _col(theme["liq_col"][0]), "crust": _col(theme["liq_col"][1]), "ntex": _noise_tex(0.02)})
 		"ice":
 			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]), "nrm": _noise_tex(0.03, true, true), "speed": 0.08})
+		"cloud":
+			lm = _shader_mat(CLOUDSEA_SHADER, {"shade": _col(theme["liq_col"][0]), "lit": _col(theme["liq_col"][1]), "ntex": _noise_tex(0.008, true, false, 256)})
 		"glow":
 			lm = _shader_mat(WATER_SHADER, {"deep": _col(theme["liq_col"][0]), "shallow": _col(theme["liq_col"][1]) * 2.2, "nrm": _noise_tex(0.03, true, true), "speed": 0.4})
 		_:
@@ -1082,7 +1156,7 @@ func _terrain() -> void:
 	if lm is ShaderMaterial and theme["liquid"] != "lava":
 		lm.set_shader_parameter("sand", _col(sand_c))
 		lm.set_shader_parameter("gloss", float(theme.get("liq_gloss", 1.0)))
-		lm.set_shader_parameter("foam", 0.35 if theme["liquid"] == "ice" else (0.6 if theme["liquid"] == "glow" else 1.0))
+		lm.set_shader_parameter("foam", float(theme.get("liq_foam", 0.35 if theme["liquid"] == "ice" else (0.6 if theme["liquid"] == "glow" else 1.0))))
 	var lq := _add_mesh(liq, lm, false)
 	lq.position = center + Vector3(0, -1.6, 0)
 
@@ -1148,6 +1222,12 @@ func _environment() -> void:
 		env.volumetric_fog_emission_energy = 0.4
 	we.environment = env
 	add_child(we)
+	# drifting cloud shadows on sunny daytime tracks (global so plants, ground, road and borders agree)
+	var cs: float = float(theme.get("cloud_shadow", -1.0))
+	if cs < 0.0:
+		var sunny: bool = float(theme.get("stars", 0.0)) == 0.0 and float(theme.get("cloud_amt", 0.45)) >= 0.3
+		cs = 0.4 if sunny and not def["theme"] in ["cave", "volcano", "reef", "city", "lab"] else 0.0
+	RenderingServer.global_shader_parameter_set("cloud_shadow", cs)
 	sun = DirectionalLight3D.new()
 	sun.light_color = _col(theme["sun"])
 	sun.light_energy = theme["sun_e"] * 1.12
@@ -1396,6 +1476,72 @@ func decor_mesh(kind: String) -> ArrayMesh:
 				parts.append([_sph(1.0 - k * 0.25, 14, 7), _tr(Vector3(0, 1.15 + k * 0.42, 0), Vector3.ZERO, Vector3(1, 0.55, 1)), 1 + k % 2])
 			parts.append([_sph(0.2, 10, 6), _tr(Vector3(0, 2.25, 0)), 3])
 			return merge(parts, [_mat("7ad0ff", 0.6), _mat("fff0f6", 0.45), _mat("ff8ac0", 0.45), _mat("e8203a", 0.2)])
+		"coral_branch":
+			# branching staghorn coral
+			var parts := []
+			var r := RandomNumberGenerator.new()
+			r.seed = 11
+			for k in 7:
+				var a := k * 0.9
+				var tilt := 0.35 + r.randf() * 0.4
+				var h := 1.2 + r.randf() * 1.2
+				var base := Vector3(cos(a) * 0.25, 0, sin(a) * 0.25)
+				var tf := _tr(base, Vector3(cos(a) * tilt, 0, sin(a) * tilt))
+				parts.append([_cyl(0.07, 0.13, h, 6), tf.translated_local(Vector3(0, h * 0.5, 0)), 0])
+				parts.append([_sph(0.09, 6, 4), tf.translated_local(Vector3(0, h, 0)), 1])
+				var tf2 := tf.translated_local(Vector3(0, h * 0.6, 0)) * Transform3D(Basis.from_euler(Vector3(0.6, 0, 0.3)), Vector3.ZERO)
+				parts.append([_cyl(0.05, 0.08, h * 0.5, 6), tf2.translated_local(Vector3(0, h * 0.25, 0)), 0])
+			return merge(parts, [_mat("ff7a4a", 0.6), _mat("ffd0a0", 0.5)])
+		"coral_tube":
+			var parts := []
+			for k in 6:
+				var h := 0.8 + k * 0.28
+				var p := Vector3(cos(k * 2.3) * 0.45, 0, sin(k * 2.3) * 0.45)
+				parts.append([_cyl(0.2, 0.17, h, 10), _tr(p + Vector3(0, h * 0.5, 0)), 0])
+				parts.append([_cyl(0.14, 0.14, 0.04, 10), _tr(p + Vector3(0, h, 0)), 1])
+			return merge(parts, [_mat("9a5ad8", 0.6), _mat("3a1a4a", 0.9)])
+		"coral_fan":
+			var parts := [[_cyl(0.05, 0.08, 0.6, 6), _tr(Vector3(0, 0.3, 0)), 0]]
+			for k in 9:
+				var a := -1.1 + k * 0.275
+				parts.append([_box(0.05, 1.9, 0.03), _tr(Vector3(sin(a) * 0.9, 0.55 + cos(a) * 0.9, 0), Vector3(0, 0, -a)), 1])
+			parts.append([_sph(1.0, 12, 6), _tr(Vector3(0, 1.4, 0), Vector3.ZERO, Vector3(1.05, 0.95, 0.04)), 1])
+			return merge(parts, [_mat("8a3a2a", 0.7), _mat("e8384a", 0.55)])
+		"anemone":
+			var parts := [[_cyl(0.32, 0.4, 0.5, 12), _tr(Vector3(0, 0.25, 0)), 0]]
+			for k in 14:
+				var a := k * TAU / 14.0
+				var lean := 0.5 + (k % 3) * 0.2
+				parts.append([_cyl(0.03, 0.05, 0.7, 5), _tr(Vector3(cos(a) * 0.22, 0.5, sin(a) * 0.22), Vector3(sin(a) * lean, 0, -cos(a) * lean)).translated_local(Vector3(0, 0.33, 0)), 1])
+			return merge(parts, [_mat("d84a6a", 0.6), _mat("ffb0d0", 0.4, 0.6)])
+		"kelp":
+			# tall swaying seaweed (the sway is in the shader)
+			var parts := []
+			for k in 7:
+				var p := Vector3(cos(k * 1.7) * (0.25 + k * 0.08), 0, sin(k * 1.7) * (0.25 + k * 0.08))
+				var h := 3.2 + (k % 4) * 1.1
+				# tapered, flattened blades (wide near the root, narrow at the tip)
+				parts.append([_cyl(0.03, 0.2, h, 6), _tr(p + Vector3(0, h * 0.5, 0), Vector3(0, k * 0.9, 0), Vector3(1.0, 1.0, 0.18)), 0])
+			var km := _shader_mat(KELP_SHADER)
+			var m := merge(parts, [km])
+			return m
+		"stone_lantern":
+			# Japanese tōrō: base, shaft, lit fire box, wide roof, finial
+			var parts := [[_box(0.9, 0.25, 0.9), _tr(Vector3(0, 0.12, 0)), 0], [_cyl(0.18, 0.22, 1.1, 8), _tr(Vector3(0, 0.8, 0)), 0], [_box(0.75, 0.15, 0.75), _tr(Vector3(0, 1.42, 0)), 0],
+				[_box(0.5, 0.45, 0.5), _tr(Vector3(0, 1.72, 0)), 1], [_cyl(0.06, 0.75, 0.35, 4), _tr(Vector3(0, 2.12, 0), Vector3(0, PI / 4, 0)), 0], [_sph(0.11, 8, 5), _tr(Vector3(0, 2.36, 0)), 0]]
+			return merge(parts, [_mat("a8a294", 0.9), _mat("ffcf7a", 0.5, 3.0)])
+		"bamboo":
+			var parts := []
+			for k in 7:
+				var p := Vector3(cos(k * 2.4) * (0.3 + k * 0.08), 0, sin(k * 2.4) * (0.3 + k * 0.08))
+				var h := 5.0 + (k % 3) * 1.6
+				var lean := Vector3(sin(k) * 0.06, 0, cos(k * 1.3) * 0.06)
+				parts.append([_cyl(0.07, 0.08, h, 7), _tr(p + Vector3(0, h * 0.5, 0), lean), 0])
+				for j in int(h / 0.9):
+					parts.append([_cyl(0.09, 0.09, 0.05, 7), _tr(p + Vector3(lean.z * (j + 1) * 0.9, (j + 1) * 0.9, -lean.x * (j + 1) * 0.9), lean), 1])
+				for j in 3:
+					parts.append([_box(0.07, 0.02, 0.55), _tr(p + Vector3(lean.z * h, h - j * 0.7, -lean.x * h), Vector3(0.5, j * 2.1 + k, 0)).translated_local(Vector3(0, 0, 0.28)), 2])
+			return merge(parts, [_mat("7ab04a", 0.5), _mat("5a8a34", 0.6), _mat("6abe48", 0.7)])
 		"cloud":
 			var parts := []
 			for k in 5:
@@ -1499,7 +1645,10 @@ func _decor() -> void:
 			_multi(model.substr(2), place[model])
 		else:
 			var is_rock: bool = model.begins_with("Rock")
-			var m := Nature.mesh(model, rtint if is_rock else tint, snow, 0.0 if is_rock else float(theme.get("autumn", 0.0)))
+			var recolor := 0.0 if is_rock else float(theme.get("autumn", 0.0))
+			if theme.get("blossom", 0.0) and model in trees:
+				recolor = 2.0
+			var m := Nature.mesh(model, rtint if is_rock else tint, snow, recolor)
 			if m:
 				_multi(model, place[model], true, [], m)
 	_grass()
@@ -1597,6 +1746,15 @@ func _grass() -> void:
 	if float(theme["snow"]) > 0.5:
 		parts = [[_sph(0.5, 8, 4), _tr(Vector3(0, 0, 0), Vector3.ZERO, Vector3(1.4, 0.45, 1.0)), 0]]
 		mats = [_mat("ffffff", 0.5)]
+	elif theme.get("shells", false):
+		var sm := _mat("ffffff", 0.45)
+		sm.vertex_color_use_as_albedo = true
+		sm.vertex_color_is_srgb = true
+		parts = [[_sph(0.22, 8, 4), _tr(Vector3(0, 0.05, 0), Vector3.ZERO, Vector3(1.0, 0.45, 1.3)), 0], [_sph(0.12, 6, 4), _tr(Vector3(0.45, 0.03, -0.2), Vector3.ZERO, Vector3(1, 0.6, 1)), 0]]
+		for k in 5:
+			parts.append([_box(0.09, 0.05, 0.34), Transform3D(Basis(Vector3.UP, k * TAU / 5.0), Vector3(-0.5, 0.03, 0.35)).translated_local(Vector3(0, 0, 0.16)), 0])
+		mats = [sm]
+		sweets = true
 	elif sweets:
 		# scattered sugar sprinkles and round sweets in many colours
 		parts = [[_cyl(0.09, 0.09, 0.5, 6), _tr(Vector3(0, 0.09, 0), Vector3(PI / 2, 0, 0)), 0], [_sph(0.16, 8, 5), _tr(Vector3(0.5, 0.14, 0.3)), 0]]
@@ -1620,7 +1778,8 @@ func _grass() -> void:
 				continue
 			tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.4)), Vector3(x, terrain_h(x, z), z)))
 			if sweets:
-				cols.append([Color.html("ff5a9a"), Color.html("7ad0ff"), Color.html("ffe14a"), Color.html("8af06a"), Color.html("ffffff"), Color.html("b07aff")][rng.randi() % 6])
+				var pal: Array = [Color.html("ff8a6a"), Color.html("fff0dc"), Color.html("ffb0c0"), Color.html("ffd27a"), Color.html("e8d8c8"), Color.html("c87aff")] if theme.get("shells", false) else [Color.html("ff5a9a"), Color.html("7ad0ff"), Color.html("ffe14a"), Color.html("8af06a"), Color.html("ffffff"), Color.html("b07aff")]
+				cols.append(pal[rng.randi() % 6])
 	_multi("lumps", tf, false, cols, mesh, 115.0)
 
 ## curve chevrons, tyre stacks, flag poles, torches and extra arches
@@ -1988,6 +2147,12 @@ func _setpieces() -> void:
 			_aurora()
 		"candy":
 			_candy()
+		"reef":
+			_reef()
+		"skyland":
+			_skyland()
+		"sakura":
+			_sakura()
 
 func _stone_mat(c: String, top := "4a5a3a", amt := 0.4) -> ShaderMaterial:
 	return _shader_mat(BORDER_SHADER, {"stone": _col(c), "top": _col(top), "top_amt": amt, "glow": Color.BLACK,
@@ -2517,6 +2682,294 @@ func _candy() -> void:
 	_multi("candycane", cane)
 	var cake := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 14.0), _far_spot(30.0))
 	_multi("cupcake", [cake])
+
+## small fish that swim in circles around their school centre (all animation is in the shader)
+const FISH_SHADER := """
+shader_type spatial;
+uniform float radius = 6.0;
+uniform float speed = 0.35;
+varying vec3 col;
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	float school = fract(sin(dot(floor(o.xz / 10.0), vec2(12.9898, 78.233))) * 43758.5453);
+	float own = fract(sin(dot(o.xz, vec2(39.3, 11.7))) * 1731.7);
+	float a = TIME * speed * (0.8 + school * 0.4) + school * 6.2831 + own * 0.5;
+	float r = radius * (0.85 + own * 0.3);
+	vec3 v = VERTEX;
+	v.x += sin(TIME * 9.0 + own * 20.0 + v.z * 4.0) * 0.06 * max(-v.z, 0.0) * 3.0;
+	// face along the circle (tangent) and move around it
+	float ca = cos(a);
+	float sa = sin(a);
+	vec3 rv = vec3(v.x * ca + v.z * sa, v.y, -v.x * sa + v.z * ca);
+	VERTEX = rv + vec3(cos(a) * r - r, sin(a * 2.0 + own * 3.0) * 0.4, -sin(a) * r);
+	col = pow(COLOR.rgb, vec3(2.2));
+}
+void fragment() {
+	ALBEDO = col;
+	ROUGHNESS = 0.35;
+	METALLIC = 0.2;
+}
+"""
+
+## shafts of sunlight slanting down through the water, gently swaying
+const RAY_SHADER := """
+shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled, shadows_disabled;
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	VERTEX.x += sin(TIME * 0.4 + o.x * 0.05) * 0.6 * (UV.y);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(normalize(cross(vec3(0.0, 1.0, 0.0), INV_VIEW_MATRIX[2].xyz)) * length(MODEL_MATRIX[0].xyz), 0.0), MODEL_MATRIX[1], vec4(normalize(cross(INV_VIEW_MATRIX[0].xyz, vec3(0.0, 1.0, 0.0))), 0.0), MODEL_MATRIX[3]);
+}
+void fragment() {
+	float side = smoothstep(0.0, 0.35, UV.x) * smoothstep(1.0, 0.65, UV.x);
+	float fall = smoothstep(1.0, 0.25, UV.y) * smoothstep(0.0, 0.08, UV.y);
+	float flick = 0.75 + 0.25 * sin(TIME * 0.9 + UV.x * 5.0);
+	ALBEDO = vec3(0.6, 0.9, 1.0);
+	ALPHA = side * fall * flick * 0.11;
+}
+"""
+
+func _fish_school(c0: Vector3, n: int, cols: Array, sc: float) -> Array:
+	var out := []
+	for k in n:
+		var off := Vector3(rng.randf_range(-1.4, 1.4), rng.randf_range(-0.8, 0.8), rng.randf_range(-1.4, 1.4))
+		out.append([Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * sc * rng.randf_range(0.8, 1.2)), c0 + off), cols[rng.randi() % cols.size()]])
+	return out
+
+func _fish_mesh() -> ArrayMesh:
+	return merge([[_sph(0.3, 10, 6), _tr(Vector3.ZERO, Vector3.ZERO, Vector3(0.45, 0.75, 1.0)), 0],
+		[_cyl(0.001, 0.26, 0.3, 4), _tr(Vector3(0, 0, -0.38), Vector3(PI / 2, 0, 0), Vector3(0.25, 1, 1)), 0]], [_shader_mat(FISH_SHADER)])
+
+func _fish(schools: Array, swim_r: float, speed: float) -> void:
+	var tf := []
+	var cl := []
+	for sc in schools:
+		for f in sc:
+			tf.append(f[0])
+			cl.append(f[1])
+	if tf.is_empty():
+		return
+	var mesh := _fish_mesh()
+	var mat: ShaderMaterial = mesh.surface_get_material(0)
+	mat.set_shader_parameter("radius", swim_r)
+	mat.set_shader_parameter("speed", speed)
+	# fish swim around their own origin, so they are drawn as one block (no chunking)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = tf.size()
+	for i in tf.size():
+		mm.set_instance_transform(i, tf[i])
+		mm.set_instance_color(i, cl[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	# the shader moves fish up to 2 swim radii from where they are placed
+	var box := AABB((tf[0] as Transform3D).origin, Vector3.ZERO)
+	for x in tf:
+		box = box.expand((x as Transform3D).origin)
+	mmi.custom_aabb = box.grow(swim_r * 2.0 + 2.0)
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+
+## under the sea: light shafts from the surface, schools of fish, big coral heads and a sunken ship
+func _reef() -> void:
+	var rays := []
+	for k in 34:
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(10.0, radius - 10.0)
+		var p := center + Vector3(cos(a) * r, 0, sin(a) * r)
+		rays.append(Transform3D(Basis.IDENTITY.scaled(Vector3(rng.randf_range(5.0, 11.0), 46.0, 1.0)) * Basis(Vector3.FORWARD, rng.randf_range(-0.25, 0.25)), Vector3(p.x, terrain_h(p.x, p.z) + 22.0, p.z)))
+	var q := QuadMesh.new()
+	q.size = Vector2(1.0, 1.0)
+	q.material = _shader_mat(RAY_SHADER)
+	_multi("ray", rays, false, [], q)
+	var cols := [Color.html("ffb02a"), Color.html("2ad0ff"), Color.html("ffffff"), Color.html("ff6a3a"), Color.html("ffe14a"), Color.html("7a5aff")]
+	var schools := []
+	for p in _beside(40, half + 6.0, half + 26.0, 4.0):
+		schools.append(_fish_school(p + Vector3(0, rng.randf_range(2.5, 7.0), 0), rng.randi_range(6, 12), [cols[rng.randi() % cols.size()], cols[rng.randi() % cols.size()]], rng.randf_range(0.9, 1.4)))
+	_fish(schools, 6.0, 0.35)
+	# a few big coral heads away from the road
+	var big := []
+	for p in _beside(33, half + 14.0, half + 34.0, 10.0):
+		big.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(2.5, 4.0)), p))
+	_multi("coral_branch", big)
+	# the wreck of an old ship lying on the sand
+	var w := _far_spot(26.0)
+	_ship(w + Vector3(0, -0.4, 0), rng.randf() * TAU, 1.5)
+	get_child(get_child_count() - 1).rotation.z = 0.35
+
+## sky islands: floating rocks with grass and trees, hot-air balloons and a rainbow
+func _skyland() -> void:
+	var rock := _stone_mat("b8a896", "6cc44a", 0.9)
+	var grass := _mat("62b843", 0.9)
+	var tree := Nature.mesh("BirchTree_1", _col(theme["tint"]))
+	for k in 10:
+		var a := k / 10.0 * TAU + rng.randf() * 0.3
+		var r := radius + rng.randf_range(15.0, 110.0)
+		var sc := rng.randf_range(6.0, 16.0)
+		var isl := Node3D.new()
+		isl.position = center + Vector3(cos(a) * r, rng.randf_range(10.0, 45.0), sin(a) * r)
+		isl.rotation.y = rng.randf() * TAU
+		add_child(isl)
+		var under := MeshInstance3D.new()
+		under.mesh = _cyl(1.0, 0.08, 1.6, 9)
+		under.material_override = rock
+		under.scale = Vector3(sc, sc, sc)
+		under.position.y = -0.8 * sc
+		isl.add_child(under)
+		var top := MeshInstance3D.new()
+		top.mesh = _cyl(1.02, 1.0, 0.18, 12)
+		top.material_override = grass
+		top.scale = Vector3(sc, sc, sc)
+		top.position.y = 0.06 * sc
+		isl.add_child(top)
+		if tree and k % 2 == 0:
+			var t := MeshInstance3D.new()
+			t.mesh = tree
+			t.scale = Vector3.ONE * sc * 0.7
+			t.position = Vector3(sc * 0.2, 0.15 * sc, 0)
+			isl.add_child(t)
+	# hot-air balloons drifting around the island
+	var cols := [["e5392b", "ffcf3a"], ["2f7de0", "ffffff"], ["2f9e44", "ffcf3a"], ["8e44c4", "ff8a1f"], ["ff6fa8", "ffffff"]]
+	for k in 6:
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(radius * 0.6, radius + 40.0)
+		var b := Node3D.new()
+		b.position = center + Vector3(cos(a) * r, rng.randf_range(24.0, 55.0), sin(a) * r)
+		add_child(b)
+		var c: Array = cols[k % cols.size()]
+		var env := MeshInstance3D.new()
+		env.mesh = _sph(4.0, 24, 14)
+		env.material_override = _shader_mat(BALLOON_SHADER, {"c1": _col(c[0]), "c2": _col(c[1])})
+		env.scale = Vector3(1, 1.2, 1)
+		b.add_child(env)
+		var basket := MeshInstance3D.new()
+		basket.mesh = _box(1.4, 1.0, 1.4)
+		basket.material_override = _mat("8a5a2a", 0.9)
+		basket.position.y = -7.2
+		b.add_child(basket)
+		for s in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			var rope := MeshInstance3D.new()
+			rope.mesh = _cyl(0.03, 0.03, 3.4, 4)
+			rope.material_override = _mat("3a2a1a", 0.9)
+			rope.position = Vector3(s.x * 0.8, -5.2, s.y * 0.8)
+			rope.rotation = Vector3(s.y * 0.12, 0, -s.x * 0.12)
+			b.add_child(rope)
+	# a rainbow arching over the far side
+	var rb := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 150.0
+	tor.outer_radius = 172.0
+	tor.rings = 64
+	tor.ring_segments = 12
+	rb.mesh = tor
+	rb.material_override = _shader_mat(RAINBOW_SHADER)
+	rb.scale = Vector3(1, 0.04, 1)
+	var ra := rng.randf() * TAU
+	rb.position = center + Vector3(cos(ra), 0, sin(ra)) * (radius + 160.0) + Vector3(0, -30.0, 0)
+	rb.rotation = Vector3(PI / 2, ra + PI / 2, 0)
+	rb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(rb)
+
+const BALLOON_SHADER := """
+shader_type spatial;
+uniform vec4 c1 : source_color;
+uniform vec4 c2 : source_color;
+varying vec3 lp;
+void vertex() {
+	lp = VERTEX;
+	VERTEX.y += sin(TIME * 0.6 + MODEL_MATRIX[3].x * 0.1) * 0.6;
+}
+void fragment() {
+	float a = atan(lp.z, lp.x);
+	float stripe = step(0.5, fract(a / 6.28318 * 12.0));
+	ALBEDO = mix(c1.rgb, c2.rgb, stripe);
+	ROUGHNESS = 0.55;
+	BACKLIGHT = ALBEDO * 0.3;
+}
+"""
+
+const RAINBOW_SHADER := """
+shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
+varying float rr;
+void vertex() { rr = (length(VERTEX.xz) - 150.0) / 22.0; }
+void fragment() {
+	// spread the spectrum across the width of the (flattened) ring: red outside, violet inside
+	float t = 1.0 - clamp(rr, 0.0, 1.0);
+	vec3 c = clamp(abs(fract(t * 0.85 + vec3(0.0, 0.33, 0.67)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+	float edge = smoothstep(0.0, 0.2, t) * smoothstep(1.0, 0.8, t);
+	ALBEDO = c;
+	ALPHA = edge * 0.18;
+}
+"""
+
+## cherry-blossom garden: torii gates over the road, a pagoda, koi in the pond
+func _sakura() -> void:
+	var red := _mat("d8322a", 0.55)
+	var black := _mat("23201e", 0.6)
+	var W := half + 1.9
+	var i := 30
+	while i < N:
+		if f_tunnel[i] == 0 and f_bridge[i] == 0 and f_tunnel[(i + 4) % N] == 0:
+			var g := Node3D.new()
+			g.position = Vector3(px[i], py[i], pz[i])
+			g.rotation.y = heading_at(i)
+			add_child(g)
+			for s in [-1.0, 1.0]:
+				var pil := MeshInstance3D.new()
+				pil.mesh = _cyl(0.32, 0.38, 7.6, 12)
+				pil.material_override = red
+				pil.position = Vector3(s * W, 3.8, 0)
+				g.add_child(pil)
+				var foot := MeshInstance3D.new()
+				foot.mesh = _cyl(0.46, 0.46, 0.5, 12)
+				foot.material_override = black
+				foot.position = Vector3(s * W, 0.25, 0)
+				g.add_child(foot)
+			var nuki := MeshInstance3D.new()
+			nuki.mesh = _box(W * 2.0 + 1.2, 0.36, 0.3)
+			nuki.material_override = red
+			nuki.position.y = 6.3
+			g.add_child(nuki)
+			var kasagi := MeshInstance3D.new()
+			kasagi.mesh = _box(W * 2.0 + 3.0, 0.5, 0.6)
+			kasagi.material_override = red
+			kasagi.position.y = 7.75
+			g.add_child(kasagi)
+			var cap := MeshInstance3D.new()
+			cap.mesh = _box(W * 2.0 + 3.6, 0.26, 0.8)
+			cap.material_override = black
+			cap.position.y = 8.1
+			g.add_child(cap)
+			i += 95
+		else:
+			i += 5
+	# pagoda on the far shore
+	var pg := Node3D.new()
+	pg.position = _far_spot(24.0)
+	add_child(pg)
+	var wall := _mat("f2e8d8", 0.8)
+	for k in 5:
+		var w := 7.0 - k * 1.1
+		var y := k * 3.2
+		var body := MeshInstance3D.new()
+		body.mesh = _box(w, 2.4, w)
+		body.material_override = wall if k % 2 == 0 else red
+		body.position.y = y + 1.2
+		pg.add_child(body)
+		var roof := MeshInstance3D.new()
+		roof.mesh = _cyl(w * 0.35, w * 0.95, 0.9, 4)
+		roof.material_override = black
+		roof.position.y = y + 2.75
+		roof.rotation.y = PI / 4
+		pg.add_child(roof)
+	var spire := MeshInstance3D.new()
+	spire.mesh = _cyl(0.05, 0.25, 4.0, 8)
+	spire.material_override = _mat("c8a040", 0.3, 0.0, 0.8)
+	spire.position.y = 5 * 3.2 + 1.8
+	pg.add_child(spire)
 
 func _ship(p: Vector3, yaw: float, sc: float) -> void:
 	var n := Node3D.new()

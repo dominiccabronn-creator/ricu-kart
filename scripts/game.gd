@@ -22,6 +22,7 @@ const CUPS := [
 	{"name": "Cupa Legendelor", "tracks": [9, 10, 11, 6]},
 	{"name": "Cupa Nopții", "tracks": [12, 13, 14, 5]},
 	{"name": "Cupa Stelelor", "tracks": [15, 16, 17, 11]},
+	{"name": "Cupa Lumilor", "tracks": [18, 19, 20, 6]},
 ]
 const POINTS := [10, 8, 6, 5, 4, 3, 2, 1]
 const DIFF_NAMES := ["Ușor", "Normal", "Greu"]

@@ -380,7 +380,7 @@ func show_tracks() -> void:
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 10)
 	scroll.add_child(grid)
-	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a", "6a3aa0", "2a9a5a", "e5392b", "e8742a", "2a8ab0", "e04a8a"]
+	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a", "6a3aa0", "2a9a5a", "e5392b", "e8742a", "2a8ab0", "e04a8a", "1a9ab0", "3a8ae8", "e05a80"]
 	for i in TrackData.TRACKS.size():
 		var td: Dictionary = TrackData.TRACKS[i]
 		var best: float = Game.data["best"].get(str(i), 0.0)
@@ -407,11 +407,11 @@ func show_cups() -> void:
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
 	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 24)
-	grid.add_theme_constant_override("v_separation", 12)
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 10)
 	v.add_child(grid)
-	var ccols := ["e5392b", "c8643c", "8e44c4", "2f9e44", "4a3a9a", "e8742a"]
+	var ccols := ["e5392b", "c8643c", "8e44c4", "2f9e44", "4a3a9a", "e8742a", "1a9ab0"]
 	for ci in Game.CUPS.size():
 		var cup: Dictionary = Game.CUPS[ci]
 		var names := []
@@ -421,14 +421,14 @@ func show_cups() -> void:
 		var cell := VBoxContainer.new()
 		cell.add_theme_constant_override("separation", 4)
 		grid.add_child(cell)
-		var b := UiKit.button("%s%s" % [cup["name"], ("  · locul %s" % best) if best else ""], Color.html(ccols[ci % ccols.size()]), 26, 540)
+		var b := UiKit.button("%s%s" % [cup["name"], ("  · locul %s" % best) if best else ""], Color.html(ccols[ci % ccols.size()]), 24, 380)
 		b.pressed.connect(func():
 			Game.cup_state = {"cup": ci, "race": 0, "points": {}}
 			start_race("cup", cup["tracks"][0]))
 		cell.add_child(b)
 		var l := UiKit.label(" · ".join(names), 19, Color.WHITE, 9, false)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.custom_minimum_size = Vector2(540, 0)
+		l.custom_minimum_size = Vector2(380, 0)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cell.add_child(l)
 		if ci == 0:

@@ -562,8 +562,8 @@ func _hazards() -> void:
 				d["glow"] = cm
 			"roller":
 				var m: MeshInstance3D = MeshInstance3D.new()
-				if track.def["theme"] in ["desert", "ruins", "stadium"]:
-					m.mesh = Nature.mesh("Rock_%d" % (1 + randi() % 5), Color.html({"desert": "d08050", "ruins": "d8c098", "stadium": "e8e0d0"}[track.def["theme"]]))
+				if track.def["theme"] in ["desert", "ruins", "stadium", "skyland"]:
+					m.mesh = Nature.mesh("Rock_%d" % (1 + randi() % 5), Color.html({"desert": "d08050", "ruins": "d8c098", "stadium": "e8e0d0", "skyland": "f0e8dc"}[track.def["theme"]]))
 					m.scale = Vector3.ONE * 2.2
 					d["r"] = 1.1
 				elif track.def["theme"] == "candy":
@@ -574,6 +574,12 @@ func _hazards() -> void:
 						[KartModel.cyl(0.001, 0.75, 0.9, 12), Transform3D(Basis.from_euler(Vector3(PI / 2, 0, 0)), Vector3(0, 0, -1.25)), 1]],
 						[wrap_m, KartModel.m(Color.html("ffe14a"), 0.3)])
 					d["r"] = 0.95
+				elif track.def["theme"] == "reef":
+					# a giant pearl rolling over the sand
+					m.mesh = KartModel.sph(1.05, 24, 14)
+					var pm := KartModel.m(Color(0.96, 0.94, 0.97), 0.12, 0.25, true, 0.6)
+					m.material_override = pm
+					d["r"] = 1.05
 				elif track.def["theme"] in ["aurora", "ice"]:
 					# a big snowball
 					m.mesh = KartModel.sph(1.1, 18, 12)
@@ -635,9 +641,9 @@ func _update_hazards(dt: float) -> void:
 
 func _weather() -> void:
 	var th: String = track.def["theme"]
-	if not th in ["autumn", "cave", "swamp", "meadow", "castle", "aurora"]:
+	if not th in ["autumn", "cave", "swamp", "meadow", "castle", "aurora", "reef", "sakura"]:
 		return
-	var falling := th in ["autumn", "meadow", "aurora"]
+	var falling := th in ["autumn", "meadow", "aurora", "sakura"]
 	var p := CPUParticles3D.new()
 	p.amount = 70 if falling else 50
 	p.lifetime = 6.0
@@ -650,6 +656,12 @@ func _weather() -> void:
 	if th == "aurora":
 		q.size = Vector2(0.11, 0.11)
 		p.amount = 160
+	elif th == "sakura":
+		q.size = Vector2(0.16, 0.13)
+		p.amount = 110
+	elif th == "reef":
+		q.size = Vector2(0.13, 0.13)
+		p.amount = 90
 	var m := StandardMaterial3D.new()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.vertex_color_use_as_albedo = true
@@ -667,6 +679,27 @@ func _weather() -> void:
 		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		p.gravity = Vector3(0.5, -2.4, 0.3)
+	elif th == "reef":
+		# bubbles: little round sparkles rising and wobbling
+		var g2 := Gradient.new()
+		g2.set_color(0, Color(1, 1, 1, 0.9))
+		g2.set_color(1, Color(1, 1, 1, 0.0))
+		g2.add_point(0.45, Color(1, 1, 1, 0.9))
+		g2.add_point(0.6, Color(1, 1, 1, 0.0))
+		var bt := GradientTexture2D.new()
+		bt.gradient = g2
+		bt.fill = GradientTexture2D.FILL_RADIAL
+		bt.fill_from = Vector2(0.5, 0.5)
+		bt.fill_to = Vector2(1.0, 0.5)
+		m.albedo_texture = bt
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.emission_enabled = false
+		p.gravity = Vector3(0.0, 1.6, 0.0)
+		p.angular_velocity_min = 0.0
+		p.angular_velocity_max = 0.0
+		p.position = Vector3(0, -3, -10)
 	p.initial_velocity_min = 0.2
 	p.initial_velocity_max = 0.8
 	p.angular_velocity_min = -180
@@ -681,6 +714,11 @@ func _weather() -> void:
 		gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
 	elif th == "aurora":
 		gr.colors = PackedColorArray([Color(0.92, 0.96, 1.0), Color(1, 1, 1)])
+	elif th == "sakura":
+		gr.colors = PackedColorArray([Color(1.0, 0.72, 0.84), Color(1.0, 0.94, 0.96), Color(1.0, 0.6, 0.76)])
+		gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	elif th == "reef":
+		gr.colors = PackedColorArray([Color(0.85, 0.97, 1.0), Color(1, 1, 1)])
 	elif th == "swamp":
 		gr.colors = PackedColorArray([Color(0.85, 1.0, 0.3, 1.0), Color(1.0, 0.85, 0.3, 1.0)])
 	elif th == "castle":
@@ -1366,7 +1404,7 @@ func _skid_setup() -> void:
 	var col := Color(0.03, 0.03, 0.035, 0.42)
 	if track.def["theme"] in ["ice", "aurora"]:
 		col = Color(0.55, 0.72, 0.9, 0.35)
-	elif track.def["theme"] in ["beach", "desert", "sunset"]:
+	elif track.def["theme"] in ["beach", "desert", "sunset", "reef"]:
 		col = Color(0.4, 0.28, 0.16, 0.35)
 	skid_mat.set_shader_parameter("col", col)
 	pm.material = skid_mat
