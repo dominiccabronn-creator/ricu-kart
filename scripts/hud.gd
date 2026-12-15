@@ -33,6 +33,7 @@ var tint_tw: Tween
 var splat_r: ColorRect
 var splat_tw: Tween
 var item_name_l: Label
+var wumpa_icon: Control
 
 const SPLAT_SHADER := """
 shader_type canvas_item;
@@ -65,6 +66,7 @@ void fragment() {
 const SPEED_SHADER := """
 shader_type canvas_item;
 uniform float amount = 0.0;
+uniform vec4 tint : source_color = vec4(1.0, 0.96, 0.86, 1.0);
 uniform sampler2D noise : repeat_enable, filter_linear;
 void fragment() {
 	vec2 p = UV - 0.5;
@@ -76,7 +78,7 @@ void fragment() {
 	float streak = 1.0 - smoothstep(0.0, 0.18, abs(lane - 0.5));
 	float run = texture(noise, vec2(a * 23.0, r * 1.4 - TIME * 3.2)).r;
 	float l = streak * smoothstep(0.55, 0.75, run) * smoothstep(0.3, 0.75, r);
-	COLOR = vec4(1.0, 0.98, 0.94, l * amount * 0.5);
+	COLOR = vec4(tint.rgb, l * amount * 0.58);
 }
 """
 
@@ -149,9 +151,22 @@ func build() -> void:
 	pause_b.custom_minimum_size = Vector2(116, 56)
 	pause_b.pressed.connect(func(): race.pause_requested.emit())
 	fv.add_child(pause_b)
-	fruit_l = UiKit.label("0", 40, Color.WHITE, 10)
+	var frow := HBoxContainer.new()
+	frow.alignment = BoxContainer.ALIGNMENT_END
+	frow.add_theme_constant_override("separation", 6)
+	frow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fv.add_child(frow)
+	wumpa_icon = Control.new()
+	wumpa_icon.custom_minimum_size = Vector2(36, 36)
+	wumpa_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wumpa_icon.draw.connect(func():
+		if race and race.player and race.player.fruit >= 10:
+			wumpa_icon.draw_circle(Vector2(18, 19), 17.0, Color(1.0, 0.72, 0.12, 0.35 + 0.25 * sin(Time.get_ticks_msec() * 0.01)))
+		UiKit.draw_wumpa(wumpa_icon, Vector2(18, 20), 13.0))
+	frow.add_child(wumpa_icon)
+	fruit_l = UiKit.label("0", 38, Color.WHITE, 10)
 	fruit_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	fv.add_child(fruit_l)
+	frow.add_child(fruit_l)
 	item_box = Control.new()
 	item_box.custom_minimum_size = Vector2(110, 110)
 	item_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -220,7 +235,7 @@ func build() -> void:
 	splat_r.visible = false
 	root.add_child(splat_r)
 
-## turbo gauge (fills while power sliding), speed and reserve bar, bottom centre
+## turbo gauge (CNK curved nitro tachometer), angled speedometer, reserve bar and countdown lights
 func _draw_gauge() -> void:
 	var p: Kart = race.player
 	var vs := gauge.get_viewport_rect().size
@@ -228,37 +243,98 @@ func _draw_gauge() -> void:
 	var w := 150.0 * u
 	var hgt := 15.0 * u
 	var c := Vector2(vs.x * 0.5, 34.0 + 46.0 * u)
-	var fire_cols := [Color.WHITE, Color.html("ff5a2a"), Color.html("ffae2a"), Color.html("6fd8ff")]
-	# speed
+	var fire_cols := [Color.WHITE, Color.html("ff4a20"), Color.html("ffae2a"), Color.html("3ad8ff")]
+	# CNK starting lights during countdown (and brief green flash on GO)
+	var light_a := 1.0 if race.state == "count" else (clampf(1.0 - (race.race_t - 0.35) / 0.5, 0.0, 1.0) if race.state != "podium" and race.race_t < 0.85 else 0.0)
+	if light_a > 0.02:
+		var lc := Vector2(vs.x * 0.5, 88.0 + 34.0 * u)
+		var lr := Rect2(lc - Vector2(77 * u, 20 * u), Vector2(154 * u, 40 * u))
+		gauge.draw_rect(lr, Color(0.04, 0.06, 0.11, 0.86 * light_a))
+		gauge.draw_rect(lr, Color(1.0, 0.82, 0.25, 0.85 * light_a), false, 2.5 * u)
+		var go_on: bool = race.state != "count"
+		for lk in 4:
+			var lp := lc + Vector2((-48.0 + lk * 32.0) * u, 0)
+			gauge.draw_circle(lp, 13 * u, Color(0.12, 0.14, 0.18, light_a))
+			var on := false
+			var lcol := Color.html("ff3a2a")
+			if go_on:
+				on = lk == 3
+				lcol = Color.html("3aff5a")
+			elif lk == 0 and race.count_t <= 3.0:
+				on = true
+			elif lk == 1 and race.count_t <= 2.0:
+				on = true
+				lcol = Color.html("ff9a1a")
+			elif lk == 2 and race.count_t <= 1.0:
+				on = true
+				lcol = Color.html("ffe03a")
+			if on:
+				gauge.draw_circle(lp, 16 * u, Color(lcol.r, lcol.g, lcol.b, 0.32 * light_a))
+				gauge.draw_circle(lp, 10.5 * u, Color(lcol.r, lcol.g, lcol.b, light_a))
+				gauge.draw_circle(lp - Vector2(3 * u, 3 * u), 3.2 * u, Color(1, 1, 1, 0.75 * light_a))
+			else:
+				gauge.draw_circle(lp, 9.5 * u, Color(0.2, 0.22, 0.28, 0.85 * light_a))
+	# angled CNK speedometer badge
 	var kmh := int(abs(p.s) * 3.9)
-	var fc: Color = fire_cols[clamp(p.fire_lvl, 0, 3)] if p.boost > 0.0 else Color.WHITE
-	_txt(gauge, c + Vector2(-w * 0.5 - 52 * u, 6 * u), "%d" % kmh, int(30 * u), fc)
-	_txt(gauge, c + Vector2(-w * 0.5 - 52 * u, 24 * u), "km/h", int(13 * u), Color(1, 1, 1, 0.8))
-	# reserve bar
-	var rr := Rect2(c + Vector2(-w * 0.5, hgt * 0.5 + 8 * u), Vector2(w, 6 * u))
-	gauge.draw_rect(rr, Color(0, 0, 0, 0.45))
-	gauge.draw_rect(Rect2(rr.position, Vector2(w * clamp(p.reserve / 6.0, 0.0, 1.0), rr.size.y)), Color.html("ffae2a"))
-	# slide gauge
+	var fc: Color = fire_cols[clampi(p.fire_lvl, 0, 3)] if p.boost > 0.0 else Color.WHITE
+	var spd_c := c + Vector2(-w * 0.5 - 52 * u, 4 * u)
+	var bp := PackedVector2Array([
+		spd_c + Vector2(-38 * u, -18 * u),
+		spd_c + Vector2(44 * u, -18 * u),
+		spd_c + Vector2(34 * u, 28 * u),
+		spd_c + Vector2(-46 * u, 28 * u),
+	])
+	gauge.draw_colored_polygon(bp, Color(0.03, 0.07, 0.14, 0.72))
+	gauge.draw_polyline(bp + PackedVector2Array([bp[0]]), fc if p.boost > 0.0 else Color(1.0, 1.0, 1.0, 0.45), 2.0 * u)
+	var sp_frac := clampf(absf(p.s) / 42.0, 0.0, 1.0)
+	if sp_frac > 0.02:
+		gauge.draw_arc(spd_c + Vector2(-2 * u, 6 * u), 33 * u, PI * 0.88, PI * 0.88 + PI * 0.85 * sp_frac, 16, fc, 3.0 * u, true)
+	_txt(gauge, spd_c + Vector2(0, 4 * u), "%d" % kmh, int(29 * u), fc)
+	_txt(gauge, spd_c + Vector2(0, 21 * u), "km/h", int(12 * u), Color(1, 1, 1, 0.82))
+	# CNK turbo reserve flame bar
+	var rr := Rect2(c + Vector2(-w * 0.5, hgt * 0.5 + 10 * u), Vector2(w, 8 * u))
+	gauge.draw_rect(rr.grow(1.5 * u), Color(0, 0, 0, 0.55))
+	var res_col: Color = fire_cols[clampi(p.fire_lvl, 1, 3)] if p.boost > 0.0 else Color.html("ffae2a")
+	gauge.draw_rect(Rect2(rr.position, Vector2(w * clampf(p.reserve / 6.0, 0.0, 1.0), rr.size.y)), res_col)
+	gauge.draw_rect(rr, Color(1, 1, 1, 0.4), false, 1.5 * u)
+	# curved CNK power-slide boost tachometer
 	gauge_a = lerp(gauge_a, 1.0 if p.dr != 0 else 0.0, 0.25)
 	if gauge_a < 0.03:
 		return
 	var a := gauge_a
-	var r := Rect2(c - Vector2(w * 0.5, hgt * 0.5), Vector2(w, hgt))
-	gauge.draw_rect(r.grow(3 * u), Color(0, 0, 0, 0.55 * a))
-	gauge.draw_rect(Rect2(r.position + Vector2(w * Kart.WIN_LO, 0), Vector2(w * (Kart.WIN_PERF - Kart.WIN_LO), hgt)), Color(1.0, 0.8, 0.2, 0.35 * a))
-	gauge.draw_rect(Rect2(r.position + Vector2(w * Kart.WIN_PERF, 0), Vector2(w * (1.0 - Kart.WIN_PERF), hgt)), Color(1.0, 0.3, 0.15, 0.45 * a))
-	var fill := Color.WHITE.lerp(Color.html("ff8a1f"), p.meter)
+	var ac := c + Vector2(0, 42.0 * u)
+	var ar := 68.0 * u
+	var th := 13.0 * u
+	var a0 := -PI * 0.82
+	var a1 := -PI * 0.18
+	var span := a1 - a0
+	var a_lo := a0 + span * Kart.WIN_LO
+	var a_perf := a0 + span * Kart.WIN_PERF
+	var a_cur := a0 + span * clampf(p.meter, 0.0, 1.0)
+	gauge.draw_arc(ac, ar, a0 - 0.04, a1 + 0.04, 32, Color(0.04, 0.06, 0.1, 0.78 * a), th + 6.0 * u, true)
+	gauge.draw_arc(ac, ar, a0, a_lo, 16, Color(0.1, 0.45, 0.25, 0.45 * a), th, true)
+	gauge.draw_arc(ac, ar, a_lo, a_perf, 10, Color(1.0, 0.82, 0.18, 0.58 * a), th, true)
+	gauge.draw_arc(ac, ar, a_perf, a1, 8, Color(1.0, 0.22, 0.12, 0.72 * a), th, true)
+	var fill := Color.html("38e85a").lerp(Color.html("ff9a1a"), clampf(p.meter / Kart.WIN_LO, 0.0, 1.0))
 	if p.backfire > 0.0:
-		fill = Color(0.3, 0.3, 0.3)
+		fill = Color(0.32, 0.34, 0.38)
 	elif p.meter >= Kart.WIN_PERF:
-		fill = Color.html("ff3a1a") if int(Time.get_ticks_msec() / 60) % 2 == 0 else Color.html("ffe03a")
-	gauge.draw_rect(Rect2(r.position, Vector2(w * p.meter, hgt)), Color(fill, a))
-	gauge.draw_rect(r, Color(1, 1, 1, 0.8 * a), false, 2.0 * u)
+		fill = Color.html("ff2e1a") if int(Time.get_ticks_msec() / 60) % 2 == 0 else Color.html("ffe03a")
+	elif p.meter >= Kart.WIN_LO:
+		fill = Color.html("ffe03a")
+	if p.meter > 0.01:
+		gauge.draw_arc(ac, ar, a0, a_cur, 28, Color(fill, a), th, true)
+	gauge.draw_arc(ac, ar + th * 0.52, a0 - 0.03, a1 + 0.03, 32, Color(1, 1, 1, 0.75 * a), 2.0 * u, true)
+	gauge.draw_arc(ac, ar - th * 0.52, a0 - 0.03, a1 + 0.03, 32, Color(1, 1, 1, 0.55 * a), 1.5 * u, true)
+	var nd := Vector2(cos(a_cur), sin(a_cur))
+	gauge.draw_line(ac + nd * (ar - th * 0.72), ac + nd * (ar + th * 0.72), Color(1, 1, 1, a), 3.0 * u, true)
+	gauge.draw_circle(ac + nd * (ar + th * 0.72), 3.5 * u, Color(fill, a))
 	for k in 3:
-		var pc := c + Vector2(w * 0.5 + (16 + k * 16) * u, 0)
-		gauge.draw_circle(pc, 6 * u, Color(0, 0, 0, 0.5 * a))
+		var pc := c + Vector2(w * 0.5 + (18 + k * 18) * u, 2 * u)
+		gauge.draw_circle(pc, 7.5 * u, Color(0.05, 0.08, 0.14, 0.8 * a))
+		gauge.draw_arc(pc, 7.5 * u, 0, TAU, 18, Color(1.0, 0.85, 0.3, 0.75 * a), 1.5 * u)
 		if k < p.slide_n:
-			gauge.draw_circle(pc, 5 * u, Color(fire_cols[min(3, 1 + k)], a))
+			gauge.draw_circle(pc, 5.5 * u, Color(fire_cols[min(3, 1 + k)], a))
 
 func _txt(ci: CanvasItem, c: Vector2, t: String, fs: int, col: Color) -> void:
 	var f: Font = Game.title_font
@@ -330,13 +406,16 @@ func _mp(x: float, z: float) -> Vector2:
 	return Vector2(85, 85) + (Vector2(x, z) - map_off) * map_scale
 
 func _draw_map() -> void:
+	map.draw_circle(Vector2(85, 85), 80.0, Color(0.02, 0.06, 0.12, 0.35))
+	map.draw_arc(Vector2(85, 85), 80.0, 0, TAU, 48, Color(1.0, 0.85, 0.3, 0.35), 2.5)
 	var pts := PackedVector2Array()
 	for p in map_pts:
 		pts.append(_mp(p.x, p.y))
-	map.draw_polyline(pts, Color(0, 0, 0, 0.45), 14.0, true)
+	map.draw_polyline(pts, Color(0, 0, 0, 0.65), 14.0, true)
 	map.draw_polyline(pts, Color.html("f6e2b8"), 7.0, true)
 	var tr: Track = race.track
 	var s := _mp(tr.px[0], tr.pz[0])
+	map.draw_rect(Rect2(s - Vector2(7, 3), Vector2(14, 6)), Color.html("222222"))
 	map.draw_rect(Rect2(s - Vector2(6, 2), Vector2(12, 4)), Color.WHITE)
 	var list: Array = race.ranked.duplicate()
 	list.reverse()
@@ -346,39 +425,56 @@ func _draw_map() -> void:
 		var c := Color.html(k.ch["kart"])
 		var p := _mp(k.px, k.pz)
 		if k.is_player:
-			map.draw_circle(p, 9.0, Color.WHITE)
+			var fwd := Vector2(sin(k.h), cos(k.h))
+			var side := Vector2(fwd.y, -fwd.x)
+			var tri := PackedVector2Array([p + fwd * 12.5, p - fwd * 4.5 + side * 6.5, p - fwd * 4.5 - side * 6.5])
+			map.draw_circle(p, 9.5, Color.WHITE)
+			map.draw_colored_polygon(tri, Color.html("ffcf3a"))
 			map.draw_circle(p, 6.5, c)
 		else:
-			map.draw_circle(p, 6.0, Color(0.1, 0.1, 0.1))
+			map.draw_circle(p, 6.0, Color(0.08, 0.08, 0.1))
 			map.draw_circle(p, 4.5, c)
 
 func _draw_item() -> void:
 	var c := Vector2(55, 55)
 	var p: Kart = race.player
 	var rolling := p.roll > 0.0
-	item_box.draw_rect(Rect2(Vector2(4, 4), Vector2(102, 102)), Color(0.08, 0.18, 0.28, 0.7))
-	item_box.draw_rect(Rect2(Vector2(4, 4), Vector2(102, 102)), Color.html("ffcf3a") if rolling else Color(1, 1, 1, 0.85), false, 5.0)
+	var juiced := p.fruit >= 10
+	item_box.draw_rect(Rect2(Vector2(2, 2), Vector2(106, 106)), Color(0.03, 0.07, 0.13, 0.86))
+	item_box.draw_rect(Rect2(Vector2(8, 8), Vector2(94, 94)), Color(0.08, 0.16, 0.28, 0.85))
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.012)
+	if juiced and not rolling and p.item != "":
+		item_box.draw_rect(Rect2(Vector2(0, 0), Vector2(110, 110)), Color(1.0, 0.55, 0.1, 0.35 + pulse * 0.35), false, 6.0)
+	var frame_col := Color.html("ffe04a") if rolling else (Color.html("ff9a2a") if juiced and p.item != "" else Color.html("9ab4d4"))
+	item_box.draw_rect(Rect2(Vector2(3, 3), Vector2(104, 104)), frame_col, false, 5.0)
+	for rp in [Vector2(10, 10), Vector2(100, 10), Vector2(10, 100), Vector2(100, 100)]:
+		item_box.draw_circle(rp, 3.5, Color.html("ffcf3a"))
 	var it := p.item
 	if rolling:
 		it = Race.ITEMS[roll_i % Race.ITEMS.size()]
 	if it != "":
 		UiKit.draw_item(item_box, it, c, 38.0)
-	if p.fruit >= 10 and not rolling and p.item != "":
-		item_box.draw_rect(Rect2(Vector2(4, 4), Vector2(102, 102)), Color.html("ff8a1f"), false, 3.0)
-		item_box.draw_rect(Rect2(Vector2(10, 10), Vector2(90, 90)), Color(1.0, 0.55, 0.1, 0.25 + 0.2 * sin(Time.get_ticks_msec() * 0.01)), false, 4.0)
+	if juiced and not rolling and p.item != "":
+		item_box.draw_rect(Rect2(Vector2(10, 10), Vector2(90, 90)), Color(1.0, 0.72, 0.18, 0.35 + 0.25 * pulse), false, 3.0)
 
 func refresh() -> void:
 	var p: Kart = race.player
 	pos_l.text = str(p.rank)
+	var rcols := [Color.html("ffcf3a"), Color.html("e2ecfa"), Color.html("f09048")]
+	pos_l.label_settings.font_color = rcols[p.rank - 1] if p.rank >= 1 and p.rank <= 3 else Color.WHITE
 	lap_l.text = "TUR %d/%d" % [clamp(p.lap + 1, 1, race.laps), race.laps]
 	time_l.text = Game.fmt_time(p.time if p.fin else race.race_t)
-	fruit_l.text = "FRUCTE %d" % p.fruit
+	fruit_l.text = "%d" % p.fruit
 	fruit_l.label_settings.font_color = Color.html("ffcf3a") if p.fruit >= 10 else Color.WHITE
+	if wumpa_icon:
+		wumpa_icon.queue_redraw()
 	if p.roll > 0.0:
 		roll_i += 1
-	speed_amt = lerp(speed_amt, (0.6 + 0.2 * p.fire_lvl) if p.boost > 0.0 else 0.0, 0.12)
-	item_name_l.text = "" if (p.item == "" or p.roll > 0.0) else (Race.ITEM_NAMES.get(p.item, "") + (" SUPER" if p.fruit >= 10 else ""))
+	speed_amt = lerp(speed_amt, (0.6 + 0.22 * p.fire_lvl) if p.boost > 0.0 else 0.0, 0.12)
+	item_name_l.text = "" if (p.item == "" or p.roll > 0.0) else (Race.ITEM_NAMES.get(p.item, "") + (" SUPER!" if p.fruit >= 10 else ""))
 	gauge.queue_redraw()
+	var st := Color(0.55, 0.92, 1.0) if p.fire_lvl >= 3 else (Color(1.0, 0.88, 0.55) if p.fire_lvl == 2 else Color(1.0, 0.97, 0.9))
+	speed_fx.material.set_shader_parameter("tint", st)
 	speed_fx.material.set_shader_parameter("amount", speed_amt)
 	speed_fx.visible = speed_amt > 0.02
 	item_box.queue_redraw()

@@ -2,7 +2,7 @@
 
 Joc de curse cu karturi 3D pentru Android, făcut în Godot 4.4: un omagiu adus jocurilor de kart arcade de pe console, cu personaje și piste originale.
 
-## Ce conține (versiunea 0.14.1)
+## Ce conține (versiunea 0.15.0)
 
 - 9 piloți în 4 clase (Echilibrat, Accelerație, Viteză, Viraj): Ricu, Vulpița, Broscu, Ursu, Pingo, Pisi, Lupu, Bufnița, Crocu; 8 karturi în fiecare cursă
 - 18 piste tematice, cu relief și salturi: Plaja Însorită, Templul din Junglă, Vulcanul Fierbinte, Ghețarul Strălucitor (aderență redusă), plus din 0.4:
@@ -27,6 +27,7 @@ Joc de curse cu karturi 3D pentru Android, făcut în Godot 4.4: un omagiu adus 
 - Grafică: texturi cu mipmap-uri și filtrare anizotropă (fără pâlpâire la distanță), MSAA mai bun, frunziș cu margini netezite, umbre mai fine pe setările Echilibrată/Maximă
 - Grafică 0.14: apă cu adâncime reală (spumă la mal, apă mică ce lasă să se vadă nisipul), mal umed, lavă cu crăpături și margini incandescente, teren mai fin, umbră moale sub fiecare kart, faruri pe pistele de noapte, tuneluri luminate (cu benzi neon în oraș și laborator), ferestre de oraș realiste, stegulețe care flutură în culorile corecte, iarbă și copaci cu umbrire la bază și nuanțe variate, linii de viteză și pete de poțiune refăcute, fum și flăcări mai naturale
 - 0.14.1: conuri de lumină la farurile tuturor karturilor pe pistele de noapte, urme de cauciuc care se estompează treptat, compatibilitate cu telefoanele fără Vulkan (shader de frunziș fără funcții indisponibile în OpenGL, flăcări/plăci turbo/strălucire reglate pentru randarea fără HDR)
+- 0.15.0 (stil Crash Nitro Kart): karturi sculptate cu bare de protecție laterale, rezervoare nitro luminoase, eșapamente duble în V cu inele de șoc turbo, vopsea clearcoat cu dungi duble, bordură în șah și Fresnel cartoon, roți late cu inele colorate și butuci încinși la drift, scuturi energetice hexagonale; fructe Wumpa cu gradient lucios și frunze duble, cutii „?” și TNT cu colțare armate, plăci turbo verde-electric cu săgeți animate, rampe cu ghidaje hazard, poartă de start Grand Prix cu lumini și linie în șah; platformă rotativă iluminată în meniu; vitezometru înclinat, turometru curb de power-slide, semafor la start și UI arcade bizotat (păstrând compatibilitatea OpenGL)
 - Performanță: decorul e împărțit pe zone și se desenează doar ce e în fața camerei (până la 75% mai puține triunghiuri pe cadru)
 - Power slide în stilul kart-urilor clasice: ține DRIFT, bara turbo se umple, apasă TURBO (sau eliberează și reapasă DRIFT) în fereastra galbenă/roșie; până la 3 turbo pe viraj, „PERFECT”, rateu dacă aștepți prea mult
 - Trepte de foc la eșapament (roșu, portocaliu, albastru), rezerve de turbo care prelungesc viteza, salt turbo la aterizare, turbo la start, plăci de accelerare

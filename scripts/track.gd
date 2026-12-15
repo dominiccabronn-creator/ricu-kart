@@ -297,6 +297,8 @@ void fragment() {
 	float grooves = abs(abs(UV.x - 0.5 - wander) - 0.115);
 	float tread = (1.0 - smoothstep(0.016, 0.059, grooves)) * (0.25 + 0.75 * n);
 	col *= 1.0 - tread * 0.24;
+	float line = (smoothstep(0.03, 0.038, UV.x) * (1.0 - smoothstep(0.058, 0.066, UV.x)) + smoothstep(0.934, 0.942, UV.x) * (1.0 - smoothstep(0.962, 0.97, UV.x))) * paint;
+	col = mix(col, c3.rgb * 1.25, line * 0.45);
 	float e = smoothstep(0.0, 0.09, UV.x) * smoothstep(1.0, 0.91, UV.x);
 	col *= mix(0.62, 1.0, e);
 	float tun = COLOR.r;
@@ -552,18 +554,24 @@ void fragment() {
 const PAD_SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_disabled;
-uniform vec4 a : source_color = vec4(1.0, 0.85, 0.2, 1.0);
-uniform vec4 b : source_color = vec4(1.0, 0.35, 0.05, 1.0);
-uniform float gain = 1.35;
+uniform vec4 a : source_color = vec4(0.08, 0.88, 0.32, 1.0);
+uniform vec4 b : source_color = vec4(0.75, 1.0, 0.22, 1.0);
+uniform float gain = 1.45;
 void fragment() {
-	float y = fract(UV.y * 3.0 + TIME * 2.5);
-	float chev = step(abs(UV.x - 0.5) * 1.3, y - 0.2) * step(y, abs(UV.x - 0.5) * 1.3 + 0.55);
-	vec3 col = mix(a.rgb, b.rgb, chev);
-	float rim = 1.0 - step(0.05, UV.x) * step(UV.x, 0.95) * step(0.03, UV.y) * step(UV.y, 0.97);
-	col = mix(col, vec3(0.12, 0.1, 0.08), rim);
-	ALBEDO = col * gain;
-	float edge = step(0.06, UV.x) * step(UV.x, 0.94);
-	ALPHA = 0.92;
+	float v = UV.y * 3.5 + TIME * 3.2;
+	float fy = fract(v);
+	float d = abs(UV.x - 0.5) * 1.45;
+	float chev = step(d, fy - 0.12) * step(fy, d + 0.46);
+	float lead = step(d, fy - 0.12) * step(fy, d + 0.22);
+	float pulse = 0.9 + 0.1 * sin(TIME * 8.0 + UV.y * 6.0);
+	vec3 pad_col = mix(a.rgb, b.rgb, chev);
+	pad_col = mix(pad_col, vec3(0.96, 1.0, 0.86), lead * 0.85) * pulse * gain;
+	float rail = 1.0 - step(0.09, UV.x) * step(UV.x, 0.91);
+	float end_cap = 1.0 - step(0.03, UV.y) * step(UV.y, 0.97);
+	float warn = mod(floor(UV.y * 12.0), 2.0) * step(0.025, UV.x) * step(UV.x, 0.975);
+	vec3 rail_col = mix(vec3(0.12, 0.14, 0.18), vec3(0.95, 0.78, 0.15), warn * rail);
+	ALBEDO = mix(pad_col, rail_col, max(rail, end_cap));
+	ALPHA = 0.96;
 }
 """
 
@@ -1113,7 +1121,7 @@ func _environment() -> void:
 	env.ambient_light_energy = theme["amb"] * 1.85
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12 * float(theme.get("exposure", 1.0))
+	env.tonemap_exposure = 1.14 * float(theme.get("exposure", 1.0))
 	env.tonemap_white = 5.0
 	env.glow_enabled = true
 	env.glow_intensity = 0.9
@@ -1131,8 +1139,8 @@ func _environment() -> void:
 	env.fog_density = theme.get("fog_d", 0.0011) * 0.6
 	env.fog_sky_affect = 0.08
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.32
-	env.adjustment_contrast = 1.1
+	env.adjustment_saturation = 1.38
+	env.adjustment_contrast = 1.13
 	if RenderingServer.get_current_rendering_method() == "forward_plus" and int(Game.setting("quality")) >= 3:
 		env.ssao_enabled = true
 		env.ssao_radius = 1.6
@@ -1150,7 +1158,7 @@ func _environment() -> void:
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.light_color = _col(theme["sun"])
-	sun.light_energy = theme["sun_e"] * 1.12
+	sun.light_energy = theme["sun_e"] * 1.16
 	var sr: Array = theme.get("sun_rot", [-52, -35])
 	sun.rotation_degrees = Vector3(sr[0], sr[1], 0)
 	sun.shadow_enabled = true
@@ -1746,7 +1754,15 @@ func _arch(i: int, color: String, text: String) -> void:
 	arch.position = Vector3(px[i], py[i], pz[i])
 	arch.rotation.y = atan2(tx[i], tz[i])
 	add_child(arch)
-	var mat := _mat(color, 0.4, 0.0, 0.3)
+	var mat := _mat(color, 0.38, 0.0, 0.35)
+	var plinth_m := _mat("282c34", 0.5, 0.0, 0.45)
+	var crown_m := _mat("ffcf3a", 0.28, 0.0, 0.55)
+	for s in [-1.0, 1.0]:
+		var pl := MeshInstance3D.new()
+		pl.mesh = _cyl(0.95, 1.15, 1.1, 10)
+		pl.material_override = plinth_m
+		pl.position = Vector3(s * (half + 2.0), 0.55, 0)
+		arch.add_child(pl)
 	var shape := TorusMesh.new()
 	shape.inner_radius = half + 1.6
 	shape.outer_radius = half + 2.4
@@ -1759,6 +1775,11 @@ func _arch(i: int, color: String, text: String) -> void:
 	mi.position.y = 0.0
 	mi.scale = Vector3(1, 1, 0.75)
 	arch.add_child(mi)
+	var crown := MeshInstance3D.new()
+	crown.mesh = _box(5.6, 0.4, 1.05)
+	crown.material_override = crown_m
+	crown.position = Vector3(0, (half + 2.4) * 0.75 + 0.22, 0)
+	arch.add_child(crown)
 	for f in [1.0, -1.0]:
 		var lb := Label3D.new()
 		lb.text = text
@@ -1780,50 +1801,105 @@ func _start_arch() -> void:
 	arch.position = Vector3(px[i], py[i], pz[i])
 	arch.rotation.y = atan2(tx[i], tz[i])
 	add_child(arch)
-	var pole_mat := _mat("e5392b", 0.4, 0.0, 0.3)
+	var pole_mat := _mat("e5392b", 0.35, 0.0, 0.4)
+	var gold_mat := _mat("ffcf3a", 0.28, 0.0, 0.55)
+	var trim_mat := _mat("c62828", 0.35, 0.0, 0.35)
+	var p_img := Image.create(4, 4, false, Image.FORMAT_RGB8)
+	for y in 4:
+		for x in 4:
+			p_img.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color(0.1, 0.1, 0.12))
+	var plinth_mat := StandardMaterial3D.new()
+	plinth_mat.albedo_texture = ImageTexture.create_from_image(p_img)
+	plinth_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	plinth_mat.roughness = 0.5
 	for s in [-1.0, 1.0]:
+		var plinth := MeshInstance3D.new()
+		plinth.mesh = _box(1.5, 1.4, 1.5)
+		plinth.material_override = plinth_mat
+		plinth.position = Vector3(s * (half + 1.8), 0.7, 0)
+		arch.add_child(plinth)
 		var p := MeshInstance3D.new()
 		p.mesh = _cyl(0.35, 0.4, 7.0, 12)
 		p.material_override = pole_mat
 		p.position = Vector3(s * (half + 1.8), 3.5, 0)
 		arch.add_child(p)
+		var cap := MeshInstance3D.new()
+		cap.mesh = _cyl(0.52, 0.52, 0.35, 12)
+		cap.material_override = gold_mat
+		cap.position = Vector3(s * (half + 1.8), 5.9, 0)
+		arch.add_child(cap)
+		var top_cap := MeshInstance3D.new()
+		top_cap.mesh = _cyl(0.36, 0.46, 0.45, 12)
+		top_cap.material_override = gold_mat
+		top_cap.position = Vector3(s * (half + 1.8), 8.2, 0)
+		arch.add_child(top_cap)
+		var fin := MeshInstance3D.new()
+		fin.mesh = _sph(0.42, 12, 8)
+		fin.material_override = gold_mat
+		fin.position = Vector3(s * (half + 1.8), 8.65, 0)
+		arch.add_child(fin)
 	var ban := MeshInstance3D.new()
-	ban.mesh = _box(half * 2.0 + 4.6, 1.6, 0.4)
-	ban.material_override = _mat("ffcf3a", 0.5)
+	ban.mesh = _box(half * 2.0 + 5.0, 1.8, 0.55)
+	ban.material_override = _mat("ffcf3a", 0.45, 0.0, 0.2)
 	ban.position = Vector3(0, 7.0, 0)
 	arch.add_child(ban)
+	for ty in [7.98, 6.02]:
+		var bar := MeshInstance3D.new()
+		bar.mesh = _box(half * 2.0 + 5.2, 0.22, 0.65)
+		bar.material_override = trim_mat
+		bar.position = Vector3(0, ty, 0)
+		arch.add_child(bar)
+	var orb_e := 1.4 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 3.2
+	var orb_gold := _mat("ffdf4a", 0.2, orb_e)
+	var orb_green := _mat("40ff70", 0.2, orb_e)
+	for k in 5:
+		var orb := MeshInstance3D.new()
+		orb.mesh = _sph(0.24, 10, 6)
+		orb.material_override = orb_green if k == 2 else orb_gold
+		orb.position = Vector3((k - 2) * 2.2, 8.32, 0)
+		orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		arch.add_child(orb)
 	for f in [1.0, -1.0]:
 		var lb := Label3D.new()
 		lb.text = "RICU KART"
 		lb.font = Game.title_font
-		lb.font_size = 160
-		lb.outline_size = 24
+		lb.font_size = 165
+		lb.outline_size = 26
 		lb.modulate = Color.html("2a1404")
 		lb.outline_modulate = Color.html("ffcf3a")
 		lb.pixel_size = 0.01
 		lb.double_sided = false
-		lb.position = Vector3(0, 7.0, 0.22 * f)
+		lb.position = Vector3(0, 7.0, 0.3 * f)
 		if f < 0:
 			lb.rotation.y = PI
 		arch.add_child(lb)
-	# checkered line
-	var img := Image.create(16, 4, false, Image.FORMAT_RGB8)
-	for y in 4:
-		for x in 16:
-			img.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color(0.08, 0.08, 0.08))
+	# checkered line with red/gold fore-and-aft racing stripes
+	var img := Image.create(18, 3, false, Image.FORMAT_RGB8)
+	for y in 3:
+		for x in 18:
+			img.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color(0.08, 0.08, 0.1))
 	var cm := StandardMaterial3D.new()
 	cm.albedo_texture = ImageTexture.create_from_image(img)
 	cm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	var line := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(half * 2.0, 2.4)
+	pm.size = Vector2(half * 2.0, 3.0)
 	line.mesh = pm
 	line.material_override = cm
 	line.position = Vector3(0, 0.07, 0)
 	arch.add_child(line)
+	var stripe_m := _mat("e5392b", 0.55)
+	for sz in [-1.62, 1.62]:
+		var st_mi := MeshInstance3D.new()
+		var spm := PlaneMesh.new()
+		spm.size = Vector2(half * 2.0, 0.24)
+		st_mi.mesh = spm
+		st_mi.material_override = stripe_m
+		st_mi.position = Vector3(0, 0.075, sz)
+		arch.add_child(st_mi)
 
 func pad_material() -> ShaderMaterial:
-	return _shader_mat(PAD_SHADER, {"gain": 0.85 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 1.35})
+	return _shader_mat(PAD_SHADER, {"gain": 0.88 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 1.45})
 
 # ---------------------------------------------------------------- tunnels, bridges, ramps
 func _ranges(key: String) -> Array:
@@ -1948,24 +2024,47 @@ func _ramps_visual() -> void:
 	var img := Image.create(16, 16, false, Image.FORMAT_RGB8)
 	for y in 16:
 		for x in 16:
-			img.set_pixel(x, y, Color(1, 0.8, 0.15) if ((x + y) / 4) % 2 == 0 else Color(0.12, 0.12, 0.12))
+			img.set_pixel(x, y, Color(1.0, 0.82, 0.12) if ((x + y) / 4) % 2 == 0 else Color(0.1, 0.1, 0.12))
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
 	m.uv1_scale = Vector3(3, 1, 1)
-	m.roughness = 0.5
+	m.roughness = 0.45
 	m.emission_enabled = true
-	m.emission = Color(1, 0.7, 0.1)
-	m.emission_energy_multiplier = 0.15
+	m.emission = Color(1.0, 0.72, 0.1)
+	m.emission_energy_multiplier = 0.22
+	var pm := pad_material()
+	var supp_m := _mat("242830", 0.75, 0.0, 0.35)
 	for r in def.get("ramps", []):
 		var i := idx_at(r[0])
 		var w: float = min(float(r[2]), half * 2.0)
+		var rn := Node3D.new()
+		rn.position = pos_at(i, r[1], 0.55)
+		rn.rotation = Vector3(-0.24 - atan(slope(i)), heading_at(i), 0)
+		add_child(rn)
 		var mi := MeshInstance3D.new()
-		mi.mesh = _box(w, 0.25, 4.6)
+		mi.mesh = _box(w, 0.28, 4.6)
 		mi.material_override = m
-		var p := pos_at(i, r[1], 0.55)
-		mi.position = p
-		mi.rotation = Vector3(-0.24 - atan(slope(i)), heading_at(i), 0)
-		add_child(mi)
+		rn.add_child(mi)
+		var deck := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(maxf(1.8, w - 0.8), 4.2)
+		deck.mesh = plane
+		deck.material_override = pm
+		deck.position = Vector3(0, 0.16, 0)
+		deck.rotation.y = PI
+		deck.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rn.add_child(deck)
+		for s in [-1.0, 1.0]:
+			var rail := MeshInstance3D.new()
+			rail.mesh = _box(0.28, 0.42, 4.7)
+			rail.material_override = m
+			rail.position = Vector3(s * (w * 0.5 - 0.05), 0.14, 0)
+			rn.add_child(rail)
+		var supp := MeshInstance3D.new()
+		supp.mesh = _box(maxf(1.0, w - 0.2), 0.85, 1.8)
+		supp.material_override = supp_m
+		supp.position = Vector3(0, -0.45, 1.35)
+		rn.add_child(supp)
 
 # ---------------------------------------------------------------- theme set pieces
 func _setpieces() -> void:

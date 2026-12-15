@@ -153,6 +153,36 @@ func _build_bg() -> void:
 	bg_track = Track.new()
 	bg.add_child(bg_track)
 	bg_track.build(TrackData.TRACKS[0])
+	var tp := bg_track.pos_at(14, 0.0)
+	var disc := MeshInstance3D.new()
+	disc.mesh = KartModel.cyl(2.65, 2.9, 0.14, 36)
+	disc.material_override = KartModel.m(Color(0.09, 0.11, 0.16), 0.25, 0.65, true)
+	disc.position = tp + Vector3(0, -0.02, 0)
+	bg.add_child(disc)
+	var pad := MeshInstance3D.new()
+	pad.mesh = KartModel.cyl(2.35, 2.35, 0.02, 36)
+	pad.material_override = KartModel.m(Color(0.15, 0.19, 0.28), 0.18, 0.5, true)
+	pad.position = tp + Vector3(0, 0.045, 0)
+	bg.add_child(pad)
+	var rim := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 2.48
+	tm.outer_radius = 2.68
+	tm.rings = 40
+	tm.ring_segments = 10
+	rim.mesh = tm
+	var rim_e := 1.0 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 2.2
+	rim.material_override = KartModel.emissive(Color(1.0, 0.78, 0.2), rim_e)
+	rim.position = tp + Vector3(0, 0.05, 0)
+	rim.scale = Vector3(1.0, 0.35, 1.0)
+	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bg.add_child(rim)
+	var key_light := OmniLight3D.new()
+	key_light.position = tp + Vector3(3.2, 3.4, 4.0)
+	key_light.light_color = Color(1.0, 0.94, 0.82)
+	key_light.light_energy = 2.8
+	key_light.omni_range = 14.0
+	bg.add_child(key_light)
 	bg_cam = Camera3D.new()
 	bg_cam.fov = 50
 	bg.add_child(bg_cam)
@@ -165,8 +195,10 @@ func _set_bg_kart(ci: int) -> void:
 		bg_kart.queue_free()
 	bg_kart = Kart.new()
 	bg_kart.setup(Game.CHARS[ci], ci, ci + 1)
+	bg_kart.model.add_blob()
 	bg.add_child(bg_kart)
 	bg_kart.place(bg_track, 14, 0.0)
+	bg_kart.py += 0.05
 	bg_kart.update_visual(0.016, 0.0, bg_track)
 
 func _process(dt: float) -> void:
@@ -362,6 +394,7 @@ func _diff_row(parent: Control) -> void:
 				for st in ["normal", "hover", "focus", "pressed"]:
 					var sb: StyleBoxFlat = nb.get_theme_stylebox(st).duplicate()
 					sb.bg_color = col.lightened(0.1 if st == "hover" else 0.0)
+					sb.border_color = Color.html("ffe04a") if st == "focus" else col.darkened(0.42)
 					nb.add_theme_stylebox_override(st, sb))
 
 func show_tracks() -> void:

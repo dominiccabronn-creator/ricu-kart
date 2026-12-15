@@ -9,6 +9,26 @@ const ITEMS := ["racheta", "bomba", "tnt", "turbo", "scut", "spirit", "ceas", "s
 const IW := [[1, 2, 3, 1, 3, 0, 0, 0, 3], [3, 3, 2, 2, 1, 0, 1, 1, 2], [4, 2, 0, 3, 1, 1, 1, 2, 0]]
 const ITEM_NAMES := {"racheta": "Rachetă", "bomba": "Bombă", "tnt": "Ladă TNT", "turbo": "Turbo", "scut": "Scut", "spirit": "Spiritul frunzei", "ceas": "Ceasul", "sfera": "Sfera", "potiune": "Poțiune"}
 
+const FRUIT_SHADER := """
+shader_type spatial;
+varying float ly;
+void vertex() { ly = VERTEX.y; }
+void fragment() {
+	float t = clamp((ly + 0.36) / 0.72, 0.0, 1.0);
+	vec3 bot = vec3(0.88, 0.12, 0.08);
+	vec3 mid = vec3(1.0, 0.46, 0.06);
+	vec3 top = vec3(1.0, 0.86, 0.14);
+	vec3 c = t < 0.5 ? mix(bot, mid, t * 2.0) : mix(mid, top, (t - 0.5) * 2.0);
+	ALBEDO = c;
+	ROUGHNESS = 0.24;
+	CLEARCOAT = 0.8;
+	CLEARCOAT_ROUGHNESS = 0.08;
+	RIM = 0.45;
+	RIM_TINT = 0.4;
+	EMISSION = c * 0.22;
+}
+"""
+
 var mode := "race"
 var track_index := 0
 var track: Track
@@ -139,15 +159,21 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 func _pickups() -> void:
 	box_mat = StandardMaterial3D.new()
 	box_mat.albedo_texture = load("res://assets/tex/brown_planks_03_diff.jpg")
-	box_mat.albedo_color = Color(1.25, 0.95, 0.6)
+	box_mat.albedo_color = Color(1.32, 0.9, 0.46)
 	box_mat.normal_enabled = true
 	box_mat.normal_texture = load("res://assets/tex/brown_planks_03_nor.jpg")
 	box_mat.uv1_scale = Vector3(1.4, 1.4, 1.4)
 	box_mat.emission_enabled = true
 	box_mat.emission = Color(1.0, 0.55, 0.1)
-	box_mat.emission_energy_multiplier = 0.18
-	box_mat.roughness = 0.75
+	box_mat.emission_energy_multiplier = 0.22
+	box_mat.roughness = 0.72
 	var frame_mat := KartModel.m(Color(0.42, 0.25, 0.12), 0.8, 0.0)
+	var stud_mat := KartModel.m(Color(0.95, 0.76, 0.25), 0.25, 0.85)
+	var box_mesh := KartModel.box(1.3, 1.3, 1.3)
+	var edge_x := KartModel.box(1.4, 0.16, 0.16)
+	var edge_z := KartModel.box(0.16, 0.16, 1.4)
+	var edge_y := KartModel.box(0.16, 1.4, 0.16)
+	var stud_mesh := KartModel.box(0.22, 0.22, 0.22)
 	var font = Game.title_font
 	var w: float = TrackData.TRACKS[track_index]["width"]
 	for f in TrackData.TRACKS[track_index]["boxes"]:
@@ -158,24 +184,44 @@ func _pickups() -> void:
 			n.position = p
 			add_child(n)
 			var mi := MeshInstance3D.new()
-			mi.mesh = KartModel.box(1.3, 1.3, 1.3)
+			mi.mesh = box_mesh
 			mi.material_override = box_mat
 			n.add_child(mi)
 			for e in 4:
-				var ed := MeshInstance3D.new()
-				ed.mesh = KartModel.box(1.4, 0.16, 0.16)
-				ed.material_override = frame_mat
-				ed.position = Vector3(0, 0.65 if e < 2 else -0.65, 0.65 if e % 2 == 0 else -0.65)
-				n.add_child(ed)
+				var sy := 0.65 if e < 2 else -0.65
+				var sz := 0.65 if e % 2 == 0 else -0.65
+				var ex := MeshInstance3D.new()
+				ex.mesh = edge_x
+				ex.material_override = frame_mat
+				ex.position = Vector3(0, sy, sz)
+				n.add_child(ex)
+				var ez := MeshInstance3D.new()
+				ez.mesh = edge_z
+				ez.material_override = frame_mat
+				ez.position = Vector3(sz, sy, 0)
+				n.add_child(ez)
+			for sx in [-0.65, 0.65]:
+				for sz2 in [-0.65, 0.65]:
+					var ey := MeshInstance3D.new()
+					ey.mesh = edge_y
+					ey.material_override = frame_mat
+					ey.position = Vector3(sx, 0, sz2)
+					n.add_child(ey)
+					for sy2 in [-0.65, 0.65]:
+						var st := MeshInstance3D.new()
+						st.mesh = stud_mesh
+						st.material_override = stud_mat
+						st.position = Vector3(sx, sy2, sz2)
+						n.add_child(st)
 			for face in 4:
 				var q := Label3D.new()
 				q.text = "?"
 				q.font = font
-				q.font_size = 120
-				q.outline_size = 22
+				q.font_size = 124
+				q.outline_size = 24
 				q.pixel_size = 0.0075
 				q.double_sided = false
-				q.modulate = Color(1.7, 1.35, 0.35)
+				q.modulate = Color(1.75, 1.4, 0.35)
 				q.outline_modulate = Color(0.35, 0.14, 0.0)
 				q.rotation.y = face * PI * 0.5
 				q.position = Vector3(sin(face * PI * 0.5), 0, cos(face * PI * 0.5)) * 0.67
@@ -200,8 +246,11 @@ func _pickups() -> void:
 			var l: float = lerp(float(fg[1]), float(fg[2]), k / 5.0)
 			var p := track.pos_at(i, l, 0.95)
 			fruits.append({"x": p.x, "y": p.y, "z": p.z, "a": true, "t": 0.0, "ph": randf() * TAU})
-	var fmesh := track.merge([[KartModel.sph(0.34, 14, 8), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.12, 1)), Vector3.ZERO), 0], [KartModel.cyl(0.001, 0.11, 0.3, 6), Transform3D(Basis.from_euler(Vector3(0, 0, 0.4)), Vector3(0.05, 0.42, 0)), 1]],
-		[_fruit_mat(), KartModel.m(Color(0.25, 0.75, 0.25), 0.5)])
+	var fmesh := track.merge([
+		[KartModel.sph(0.35, 14, 8), Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.12, 1.0)), Vector3.ZERO), 0],
+		[KartModel.cyl(0.001, 0.11, 0.3, 6), Transform3D(Basis.from_euler(Vector3(0, 0, 0.42)), Vector3(0.05, 0.42, 0)), 1],
+		[KartModel.cyl(0.001, 0.08, 0.22, 6), Transform3D(Basis.from_euler(Vector3(0.25, 0, -0.55)), Vector3(-0.07, 0.39, 0.03)), 1]],
+		[_fruit_mat(), KartModel.m(Color(0.22, 0.78, 0.24), 0.45)])
 	fruit_mm = MultiMesh.new()
 	fruit_mm.transform_format = MultiMesh.TRANSFORM_3D
 	fruit_mm.mesh = fmesh
@@ -210,11 +259,11 @@ func _pickups() -> void:
 	mmi.multimesh = fruit_mm
 	add_child(mmi)
 
-func _fruit_mat() -> StandardMaterial3D:
-	var m := KartModel.m(Color(1.0, 0.5, 0.1), 0.3, 0.0, true)
-	m.emission_enabled = true
-	m.emission = Color(1.0, 0.35, 0.05)
-	m.emission_energy_multiplier = 0.35
+func _fruit_mat() -> Material:
+	var sh := Shader.new()
+	sh.code = FRUIT_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
 	return m
 
 # ---------------------------------------------------------------- loop
@@ -397,7 +446,7 @@ func _pickup_checks(k: Kart) -> void:
 		if b["t"] <= 0.0 and abs(k.px - b["x"]) < 1.7 and abs(k.pz - b["z"]) < 1.7 and abs(k.py + 0.6 - b["y"]) < 2.2:
 			b["t"] = 3.0
 			b["n"].visible = false
-			_burst(Vector3(b["x"], b["y"], b["z"]), [Color(1, 0.8, 0.2), Color(1, 0.5, 0.1)], 10, 5.0)
+			_burst(Vector3(b["x"], b["y"], b["z"]), [Color(0.85, 0.52, 0.2), Color(1.0, 0.85, 0.25), Color(1.0, 0.55, 0.1)], 14, 5.5)
 			if k.item == "" and k.roll <= 0.0:
 				_rank()
 				k.item = _pick(k.rank)
@@ -943,6 +992,14 @@ func use_item(k: Kart) -> void:
 			ring.mesh = tm
 			ring.material_override = KartModel.emissive(Color(0.8, 0.95, 1.0), 3.0)
 			n.add_child(ring)
+			var ring2 := MeshInstance3D.new()
+			var tm2 := TorusMesh.new()
+			tm2.inner_radius = 0.78
+			tm2.outer_radius = 0.89
+			ring2.mesh = tm2
+			ring2.material_override = KartModel.emissive(Color(0.35, 0.85, 1.0), 2.8)
+			ring2.rotation = Vector3(0.45, 0.0, PI * 0.5)
+			n.add_child(ring2)
 			var ol := OmniLight3D.new()
 			ol.light_color = Color(0.4, 0.8, 1.0)
 			ol.light_energy = 2.5
@@ -954,6 +1011,17 @@ func use_item(k: Kart) -> void:
 			_snd_near(k, "shoot")
 		"potiune":
 			var n := Node3D.new()
+			var puddle := MeshInstance3D.new()
+			var pt := TorusMesh.new()
+			pt.inner_radius = 0.42
+			pt.outer_radius = 0.62
+			pt.rings = 16
+			pt.ring_segments = 6
+			puddle.mesh = pt
+			puddle.material_override = KartModel.emissive(Color(0.25, 0.95, 0.25), 1.4)
+			puddle.position.y = 0.06
+			puddle.scale = Vector3(1.0, 0.2, 1.0)
+			n.add_child(puddle)
 			var fl := MeshInstance3D.new()
 			fl.mesh = KartModel.sph(0.45, 14, 10)
 			fl.material_override = KartModel.emissive(Color(0.35, 1.0, 0.3), 1.6)
@@ -1006,12 +1074,28 @@ func use_item(k: Kart) -> void:
 			b.material_override = KartModel.m(Color(0.9, 0.15, 0.1), 0.3, 0.3, true)
 			b.rotation.x = PI / 2
 			n.add_child(b)
+			var stripe := MeshInstance3D.new()
+			stripe.mesh = KartModel.cyl(0.19, 0.19, 0.14, 12)
+			stripe.material_override = KartModel.m(Color(0.97, 0.97, 0.98), 0.25, 0.4, true)
+			stripe.rotation.x = PI / 2
+			stripe.position.z = 0.35
+			n.add_child(stripe)
 			var tip := MeshInstance3D.new()
 			tip.mesh = KartModel.cyl(0.001, 0.18, 0.4, 12)
 			tip.material_override = KartModel.m(Color(0.95, 0.95, 0.95), 0.3, 0.6)
 			tip.rotation.x = PI / 2
 			tip.position.z = 0.7
 			n.add_child(tip)
+			var fin_mat := KartModel.m(Color(1.0, 0.74, 0.12), 0.3, 0.3, true)
+			var fin_mesh := KartModel.box(0.04, 0.34, 0.3)
+			for fk in 3:
+				var fa := fk * TAU / 3.0
+				var fin := MeshInstance3D.new()
+				fin.mesh = fin_mesh
+				fin.material_override = fin_mat
+				fin.position = Vector3(-sin(fa) * 0.22, cos(fa) * 0.22, -0.35)
+				fin.rotation.z = fa
+				n.add_child(fin)
 			var fl := MeshInstance3D.new()
 			fl.mesh = KartModel.cyl(0.001, 0.16, 0.8, 10)
 			fl.material_override = KartModel.emissive(Color(1, 0.55, 0.1), 6.0)
@@ -1062,25 +1146,37 @@ func _crate_tnt() -> Node3D:
 	var n := Node3D.new()
 	var mi := MeshInstance3D.new()
 	mi.mesh = KartModel.box(1.1, 1.1, 1.1)
-	mi.material_override = KartModel.m(Color(0.85, 0.25, 0.15), 0.6)
+	mi.material_override = KartModel.m(Color(0.9, 0.18, 0.12), 0.55)
 	mi.position.y = 0.55
 	n.add_child(mi)
+	var trim_m := KartModel.m(Color(0.48, 0.08, 0.06), 0.7)
+	var post_mesh := KartModel.box(0.14, 1.14, 0.14)
+	for sx in [-0.5, 0.5]:
+		for sz in [-0.5, 0.5]:
+			var pm := MeshInstance3D.new()
+			pm.mesh = post_mesh
+			pm.material_override = trim_m
+			pm.position = Vector3(sx, 0.55, sz)
+			n.add_child(pm)
 	var band := MeshInstance3D.new()
-	band.mesh = KartModel.box(1.12, 0.36, 1.12)
-	band.material_override = KartModel.m(Color(1.0, 0.82, 0.2), 0.5)
+	band.mesh = KartModel.box(1.14, 0.36, 1.14)
+	band.material_override = KartModel.m(Color(1.0, 0.84, 0.18), 0.45)
 	band.position.y = 0.55
 	n.add_child(band)
-	var lb := Label3D.new()
-	lb.text = "TNT"
-	lb.font = Game.title_font
-	lb.font_size = 64
-	lb.pixel_size = 0.006
-	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lb.modulate = Color(0.1, 0.1, 0.1)
-	lb.outline_size = 0
-	lb.position.y = 0.55
-	lb.no_depth_test = false
-	n.add_child(lb)
+	for face in 4:
+		var lb := Label3D.new()
+		lb.text = "TNT"
+		lb.font = Game.title_font
+		lb.font_size = 64
+		lb.pixel_size = 0.0055
+		lb.double_sided = false
+		lb.modulate = Color(0.12, 0.05, 0.03)
+		lb.outline_size = 10
+		lb.outline_modulate = Color(1.0, 0.84, 0.18)
+		lb.rotation.y = face * PI * 0.5
+		lb.position = Vector3(sin(face * PI * 0.5), 0, cos(face * PI * 0.5)) * 0.58 + Vector3(0, 0.55, 0)
+		lb.no_depth_test = false
+		n.add_child(lb)
 	return n
 
 func hit_kart(k: Kart, src) -> void:
@@ -1137,7 +1233,8 @@ func _update_weapons(dt: float) -> void:
 			else:
 				var ti := (int(p["idx"]) + 10) % track.N
 				p["h"] += wrapf(atan2(track.px[ti] - p["x"], track.pz[ti] - p["z"]) - p["h"], -PI, PI) * min(1.0, dt * 6.0)
-			p["n"].get_child(1).rotation.x += dt * 6.0
+			p["n"].get_child(1).rotation.x += dt * 6.5
+			p["n"].get_child(2).rotation.y += dt * 5.2
 		elif p["ty"] == "rocket":
 			var tr_: float = 5.5 if p.get("juiced", false) else 3.5
 			if tg != null and not tg.fin:
@@ -1249,7 +1346,23 @@ func _flash(p: Vector3) -> void:
 	l.light_energy = 6.0
 	l.omni_range = 14.0
 	mi.add_child(l)
-	fx.append({"n": mi, "t": 0.45, "flash": true, "mat": mt, "light": l})
+	var ring_mi := MeshInstance3D.new()
+	var rt := TorusMesh.new()
+	rt.inner_radius = 0.7
+	rt.outer_radius = 1.0
+	rt.rings = 24
+	rt.ring_segments = 8
+	ring_mi.mesh = rt
+	var rmt := KartModel.emissive(Color(1.0, 0.72, 0.18), 4.0)
+	rmt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmt.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rmt.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	ring_mi.material_override = rmt
+	ring_mi.position = p + Vector3(0, 0.15, 0)
+	ring_mi.scale = Vector3(0.5, 0.25, 0.5)
+	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ring_mi)
+	fx.append({"n": mi, "t": 0.45, "flash": true, "mat": mt, "light": l, "ring": ring_mi, "rmat": rmt})
 
 func _update_fx(dt: float) -> void:
 	for i in range(fx.size() - 1, -1, -1):
@@ -1260,8 +1373,14 @@ func _update_fx(dt: float) -> void:
 			f["n"].scale = Vector3.ONE * (0.4 + k * 4.0)
 			f["mat"].albedo_color.a = max(0.0, 1.0 - k)
 			f["light"].light_energy = max(0.0, 6.0 * (1.0 - k))
+			if f.has("ring"):
+				var rs := 0.5 + k * 6.5
+				f["ring"].scale = Vector3(rs, 0.25, rs)
+				f["rmat"].albedo_color.a = max(0.0, 1.0 - k)
 		if f["t"] <= 0.0:
 			f["n"].queue_free()
+			if f.has("ring"):
+				f["ring"].queue_free()
 			fx.remove_at(i)
 
 # ---------------------------------------------------------------- camera

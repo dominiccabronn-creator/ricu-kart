@@ -292,10 +292,13 @@ func _release_drift() -> void:
 	rel_grace = 0.0
 
 func give_boost(t: float, lvl := 1) -> void:
+	var fresh := t > boost + 0.08 or lvl > fire_lvl
 	if boost <= 0.0:
 		fire_lvl = 0
 	boost = max(boost, t)
 	fire_lvl = max(fire_lvl, lvl)
+	if fresh and t >= 0.25 and model:
+		model.trigger_boost_ring(fire_lvl)
 	if is_player:
 		Sfx.play("boost", -3.0, 1.0 + 0.08 * lvl)
 
@@ -404,17 +407,17 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 	rotation.y = h - (dr * 0.28 if dr != 0 else 0.0) + spin_a
 	var pitch := 0.0
 	if grounded:
-		pitch = -atan(tr.slope(idx) * cos(wrapf(h - tr.heading_at(idx), -PI, PI)))
+		pitch = -atan(tr.slope(idx) * cos(wrapf(h - tr.heading_at(idx), -PI, PI))) + (0.042 if boost > 0.0 else 0.0)
 	else:
 		pitch = clamp(-vy * 0.02, -0.25, 0.25)
 	rotation.x = lerp_angle(rotation.x, pitch, min(1.0, dt * 8.0))
 	var b := model.body
-	b.rotation.z = lerp(b.rotation.z, -dr * 0.08 - steer_vis * 0.05 * min(1.0, s / 20.0), min(1.0, dt * 8.0))
+	b.rotation.z = lerp(b.rotation.z, -dr * 0.11 - steer_vis * 0.06 * min(1.0, s / 20.0), min(1.0, dt * 8.5))
 	var sq := squash
 	b.scale = Vector3(1.0 + sq * 0.12, 1.0 - sq * 0.18, 1.0 + sq * 0.08)
-	# kerb rumble: the chassis chatters over the kerb blocks, harder at speed
+	# kerb rumble + subtle engine idle purr when stationary
 	var chat := on_kerb * clampf(absf(s) / 25.0, 0.0, 1.0)
-	b.position.y = (sin(t * 71.0) * 0.5 + sin(t * 43.0) * 0.5) * 0.03 * chat
+	b.position.y = (sin(t * 71.0) * 0.5 + sin(t * 43.0) * 0.5) * 0.03 * chat + (sin(t * 42.0) * 0.005 if grounded and absf(s) < 3.0 else 0.0)
 	b.rotation.x = sin(t * 57.0) * 0.012 * chat
 	if model.blob:
 		# stays on the ground under a jumping kart, fading and shrinking with height
@@ -434,6 +437,7 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 	var fl := boost > 0.0
 	model.set_fire(fire_lvl, fl)
 	model.shield.visible = shield > 0.0 or invuln > 0.0
+	model.update_cnk_fx(dt, meter, dr, fl, fire_lvl, invuln > 0.0)
 	_animate_driver(dt, t)
 	if not is_ghost and model.smoke:
 		# slide sparks: white while charging, yellow in the turbo window, red at "perfect"

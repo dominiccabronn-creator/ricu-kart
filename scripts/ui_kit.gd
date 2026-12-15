@@ -20,8 +20,8 @@ static func label(text: String, size: int, color := Color.WHITE, outline := 10, 
 	ls.outline_size = outline
 	ls.outline_color = Color.html("2a1404")
 	if outline > 0:
-		ls.shadow_size = 0
-		ls.shadow_color = Color(0, 0, 0, 0.35)
+		ls.shadow_size = max(2, outline / 3)
+		ls.shadow_color = Color(0, 0, 0, 0.55)
 		ls.shadow_offset = Vector2(0, 4)
 	l.label_settings = ls
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -47,9 +47,16 @@ static func button(text: String, color := Color.html("ff8a1f"), size := 30, min_
 		elif st == "disabled":
 			c = Color(0.4, 0.4, 0.45)
 		sb.bg_color = c
-		sb.set_corner_radius_all(32)
-		sb.border_width_bottom = 2 if st == "pressed" else 7
-		sb.border_color = c.darkened(0.4)
+		sb.skew = Vector2(0.08, 0.0)
+		sb.set_corner_radius_all(18)
+		sb.border_width_top = 2
+		sb.border_width_left = 2
+		sb.border_width_right = 2
+		sb.border_width_bottom = 2 if st == "pressed" else 8
+		sb.border_color = c.darkened(0.42)
+		sb.shadow_color = Color(0, 0, 0, 0.32)
+		sb.shadow_size = 4
+		sb.shadow_offset = Vector2(0, 3)
 		sb.content_margin_left = 22
 		sb.content_margin_right = 22
 		sb.content_margin_top = 6
@@ -58,22 +65,46 @@ static func button(text: String, color := Color.html("ff8a1f"), size := 30, min_
 			sb.border_width_left = 3
 			sb.border_width_right = 3
 			sb.border_width_top = 3
-			sb.border_color = Color.html("ffcf3a")
+			sb.border_width_bottom = 8
+			sb.border_color = Color.html("ffe04a")
 		b.add_theme_stylebox_override(st, sb)
 	b.pressed.connect(func(): Sfx.play("click", -4.0))
 	return b
 
-static func panel(color := Color(0.03, 0.1, 0.16, 0.72), radius := 22) -> PanelContainer:
+static func panel(color := Color(0.03, 0.1, 0.16, 0.78), radius := 20) -> PanelContainer:
 	var p := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = color
 	sb.set_corner_radius_all(radius)
+	sb.border_width_left = 2
+	sb.border_width_right = 2
+	sb.border_width_top = 2
+	sb.border_width_bottom = 5
+	sb.border_color = Color(1.0, 0.82, 0.25, 0.55)
+	sb.shadow_color = Color(0, 0, 0, 0.4)
+	sb.shadow_size = 8
+	sb.shadow_offset = Vector2(0, 4)
 	sb.content_margin_left = 22
 	sb.content_margin_right = 22
 	sb.content_margin_top = 16
 	sb.content_margin_bottom = 16
 	p.add_theme_stylebox_override("panel", sb)
 	return p
+
+## draws a vibrant 2D CNK Wumpa fruit icon centred at c with radius r
+static func draw_wumpa(ci: CanvasItem, c: Vector2, r: float) -> void:
+	ci.draw_circle(c, r * 1.08, Color.html("3a1204"))
+	ci.draw_circle(c, r, Color.html("e5392b"))
+	ci.draw_circle(c + Vector2(0, -r * 0.08), r * 0.78, Color.html("ff7a18"))
+	ci.draw_circle(c + Vector2(-r * 0.22, -r * 0.34), r * 0.28, Color.html("ffd83a"))
+	var leaf := PackedVector2Array([
+		c + Vector2(r * 0.05, -r * 0.85),
+		c + Vector2(r * 0.65, -r * 1.2),
+		c + Vector2(r * 0.85, -r * 0.65),
+		c + Vector2(r * 0.25, -r * 0.62),
+	])
+	ci.draw_colored_polygon(leaf, Color.html("3ad042"))
+	ci.draw_polyline(leaf + PackedVector2Array([leaf[0]]), Color.html("1a4a12"), maxf(1.5, r * 0.12))
 
 ## draws an item icon centred at c with radius r on canvas item ci
 static func draw_item(ci: CanvasItem, item: String, c: Vector2, r: float) -> void:
