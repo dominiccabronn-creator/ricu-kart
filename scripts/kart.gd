@@ -130,10 +130,11 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 	var steer: float = c.get("steer", 0.0)
 	var tk := 1.0
 	if is_player:
-		steer_s = move_toward(steer_s, steer, 16.0 * dt)
+		var s_rate := 21.0 if (steer * steer_s <= 0.0 or absf(steer) < absf(steer_s)) else 15.5
+		steer_s = move_toward(steer_s, steer, s_rate * dt)
 		steer = steer_s
 		tk = PLAYER_TURN
-	steer_vis = lerp(steer_vis, steer, min(1.0, dt * 10.0))
+	steer_vis = lerpf(steer_vis, steer, 1.0 - exp(-11.0 * dt))
 	var yaw_t := 0.0
 	if spin > 0.0:
 		spin -= dt
@@ -185,7 +186,7 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 			elif rel_grace > 0.0:
 				rel_grace = 0.0
 				tap = true
-			if rel_grace > 0.2 or s < 9.0 or wall_t > 0.3:
+			if rel_grace > 0.2 or s < 9.0 or wall_t > 0.32:
 				_release_drift()
 			else:
 				if grounded and slide_n < 3:
@@ -203,7 +204,7 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 								_event("backfire")
 				if tap and slide_n < 3:
 					_slide_tap()
-				yaw_t = dr * (1.25 + 0.8 * tk * steer * dr) * turn * airk
+				yaw_t = dr * (1.25 + 0.82 * tk * steer * dr) * turn * airk
 		else:
 			if not drift_on:
 				dlock = false
@@ -212,7 +213,7 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 				vy = 4.6
 				grounded = false
 				no_hang = 0.6
-				if abs(steer) > 0.25 and s > 12.0:
+				if abs(steer) > 0.22 and s > 12.0:
 					dr = 1 if steer > 0.0 else -1
 					meter = 0.0
 					over_t = 0.0
@@ -220,7 +221,7 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 					slide_perf = 0
 					backfire = 0.0
 					rel_grace = 0.0
-			yaw_t = steer * 1.85 * tk * turn * sf * airk
+			yaw_t = steer * 1.88 * tk * turn * sf * airk
 		yaw_v = yaw_t
 		h -= yaw_v * dt
 	if c.get("item", false) and item != "" and roll <= 0.0 and spin <= 0.0:
@@ -229,7 +230,7 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 	var target_dir := h + (dr * 0.3 if dr != 0 else 0.0)
 	var g: float = tr.grip
 	var rate := (12.0 * g * g) if grounded else 1.5
-	vdir += wrapf(target_dir - vdir, -PI, PI) * min(1.0, rate * dt)
+	vdir += wrapf(target_dir - vdir, -PI, PI) * (1.0 - exp(-rate * dt))
 	px += sin(vdir) * s * dt
 	pz += cos(vdir) * s * dt
 	_track(dt, tr)
@@ -335,32 +336,35 @@ func _track(dt: float, tr: Track) -> void:
 	kerb_side = int(signf(lat)) if on_kerb > 0.0 else 0
 	var lim := tr.wall_half() - HALF_W
 	var touching := false
-	if abs(lat) > lim:
+	if absf(lat) > lim:
 		touching = true
-		var e: float = lat - signf(lat) * lim
-		px -= tr.nx[best] * e
-		pz -= tr.nz[best] * e
+		var sgn := signf(lat)
 		var th := tr.heading_at(best)
 		var back := cos(wrapf(th - h, -PI, PI)) < 0.0
 		var tgt := th + (PI if back else 0.0)
-		# 0 = sliding along the border, 1 = driving straight into it
+		# 0 = sliding parallel to the border, 1 = driving straight into it
 		var into: float = absf(sin(wrapf(vdir - th, -PI, PI)))
+		var push_in := 0.03 * into if not wall_c else 0.0
+		var e: float = lat - sgn * (lim - push_in)
+		px -= tr.nx[best] * e
+		pz -= tr.nz[best] * e
 		if not wall_c:
-			# first contact: the loss depends on the angle, so a glancing touch barely matters
-			var loss: float = clampf(0.03 + into * 0.6, 0.03, 0.45)
+			# fluid wall-sliding: glancing brushes preserve momentum, sharp impacts scrub speed proportionally
+			var loss: float = clampf((into - 0.1) * 0.45, 0.015, 0.34)
 			s *= 1.0 - loss
-			wall_hit = clampf(into * 1.6, 0.0, 1.0) * clampf(absf(s) / 20.0 + 0.3, 0.3, 1.0)
-			wall_x = px + tr.nx[best] * signf(lat) * HALF_W
-			wall_z = pz + tr.nz[best] * signf(lat) * HALF_W
-			if into > 0.3 and wall_t <= 0.0:
-				wall_t = 0.35
+			wall_hit = clampf(into * 1.5, 0.0, 1.0) * clampf(absf(s) / 20.0 + 0.28, 0.28, 1.0)
+			wall_x = px + tr.nx[best] * sgn * HALF_W
+			wall_z = pz + tr.nz[best] * sgn * HALF_W
+			if into > 0.52 and wall_t <= 0.0:
+				wall_t = 0.36
 			_event("wall")
-		h += wrapf(tgt - h, -PI, PI) * (0.08 + 0.25 * into)
-		vdir += wrapf(tgt - vdir, -PI, PI) * 0.35
-		# rubbing along the border keeps a light drag and the scrape sound going
-		s = move_toward(s, 0.0, 3.0 * dt)
+		var slide_align := 1.0 - exp(-(6.5 + 11.0 * into) * dt)
+		h += wrapf(tgt - h, -PI, PI) * (0.06 + 0.22 * into + slide_align * 0.35)
+		vdir += wrapf(tgt - vdir, -PI, PI) * maxf(0.42, slide_align)
+		# gentle rubbing drag so sliding along a barrier feels smooth instead of snagging
+		s = move_toward(s, 0.0, (1.4 + 2.2 * into) * dt)
 		scrape = 0.2
-		lat = sign(lat) * lim
+		lat = sgn * (lim - push_in)
 	wall_c = touching
 	if scrape > 0.0:
 		scrape -= dt
@@ -410,9 +414,11 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 		pitch = -atan(tr.slope(idx) * cos(wrapf(h - tr.heading_at(idx), -PI, PI))) + (0.042 if boost > 0.0 else 0.0)
 	else:
 		pitch = clamp(-vy * 0.02, -0.25, 0.25)
-	rotation.x = lerp_angle(rotation.x, pitch, min(1.0, dt * 8.0))
+	var kp := 1.0 - exp(-9.0 * dt)
+	rotation.x = lerp_angle(rotation.x, pitch, kp)
 	var b := model.body
-	b.rotation.z = lerp(b.rotation.z, -dr * 0.11 - steer_vis * 0.06 * min(1.0, s / 20.0), min(1.0, dt * 8.5))
+	var curve_lean := clampf(yaw_v * s * 0.0022, -0.09, 0.09)
+	b.rotation.z = lerpf(b.rotation.z, -dr * 0.11 - curve_lean - steer_vis * 0.04 * minf(1.0, absf(s) / 18.0), 1.0 - exp(-10.0 * dt))
 	var sq := squash
 	b.scale = Vector3(1.0 + sq * 0.12, 1.0 - sq * 0.18, 1.0 + sq * 0.08)
 	# kerb rumble + subtle engine idle purr when stationary
@@ -424,7 +430,7 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 		var gy := tr.height_at(idx, px, pz)
 		var up := maxf(0.0, py - gy)
 		model.blob.visible = tr.f_gap[idx] == 0 and up < 8.0
-		model.blob.position.y = 0.06 - up
+		model.blob.position.y = 0.072 - up
 		model.blob.scale = Vector3.ONE * clampf(1.0 - up * 0.09, 0.35, 1.0)
 		model.blob.transparency = clampf(up * 0.12, 0.0, 0.8)
 	var wr := s * dt / 0.36
@@ -447,19 +453,20 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 		elif meter >= WIN_LO:
 			lv = 1
 		model.set_spark_level(lv, dr != 0 and grounded)
-		model.smoke.emitting = (dr != 0 and grounded) or (spin > 0.0) or (wall_t > 0.2) or backfire > 0.0
+		var braking_hard: bool = last_ctl.get("brake", false) and grounded and s > 10.0
+		model.smoke.emitting = (dr != 0 and grounded) or braking_hard or (spin > 0.0) or (wall_t > 0.2) or backfire > 0.0
 		model.fire.emitting = fl
 		model.set_scrape(int(signf(lat)) if (scrape > 0.0 and absf(s) > 4.0) else 0)
 		model.set_kerb_dust(kerb_side if absf(s) > 8.0 else 0)
 
 func _animate_driver(dt: float, t: float) -> void:
-	var k := minf(1.0, dt * 8.0)
+	var k := 1.0 - exp(-9.0 * dt)
 	if model.driver:
 		var lean_t := -steer_vis * 0.12 - dr * 0.1
 		if cheer > 0.0:
 			lean_t = sin(t * 9.0) * 0.12
-		model.driver.rotation.z = lerp(model.driver.rotation.z, lean_t, k)
-		model.driver.rotation.x = lerp(model.driver.rotation.x, -0.12 if boost > 0.0 else 0.0, k)
+		model.driver.rotation.z = lerpf(model.driver.rotation.z, lean_t, k)
+		model.driver.rotation.x = lerpf(model.driver.rotation.x, -0.12 if boost > 0.0 else 0.0, k)
 	if model.head:
 		if hurt > 0.0 and spin > 0.0:
 			model.head.rotation.y += dt * 14.0
@@ -468,7 +475,7 @@ func _animate_driver(dt: float, t: float) -> void:
 			if cheer > 0.0:
 				look = sin(t * 7.0) * 0.4
 			model.head.rotation.y = lerp_angle(model.head.rotation.y, look, k)
-		model.head.rotation.z = lerp(model.head.rotation.z, steer_vis * 0.2, k)
+		model.head.rotation.z = lerpf(model.head.rotation.z, steer_vis * 0.2, k)
 	if model.stars:
 		model.stars.visible = hurt > 0.0
 		if hurt > 0.0:
@@ -486,5 +493,5 @@ func _animate_driver(dt: float, t: float) -> void:
 			rx = -1.2 + sin(t * 18.0 + i) * 0.5
 		else:
 			rx = steer_vis * sd * 0.18
-		arm.rotation.x = lerp(arm.rotation.x, rx, k)
-		arm.rotation.z = lerp(arm.rotation.z, rz, k)
+		arm.rotation.x = lerpf(arm.rotation.x, rx, k)
+		arm.rotation.z = lerpf(arm.rotation.z, rz, k)

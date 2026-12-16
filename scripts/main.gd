@@ -19,6 +19,8 @@ func _ready() -> void:
 	_boot_guard()
 	_inputs()
 	get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	get_tree().root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	get_viewport().size_changed.connect(func(): _apply_quality(race.track if race else bg_track))
 	ui = CanvasLayer.new()
 	ui.layer = 10
 	ui.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -195,13 +197,13 @@ func _set_bg_kart(ci: int) -> void:
 		bg_kart.queue_free()
 	bg_kart = Kart.new()
 	bg_kart.setup(Game.CHARS[ci], ci, ci + 1)
-	bg_kart.model.add_blob()
 	bg.add_child(bg_kart)
 	bg_kart.place(bg_track, 14, 0.0)
 	bg_kart.py += 0.05
 	bg_kart.update_visual(0.016, 0.0, bg_track)
 
 func _process(dt: float) -> void:
+	dt = minf(dt, 0.05)
 	t += dt
 	if bg and bg.visible and bg_kart:
 		var p := Vector3(bg_kart.px, bg_kart.py, bg_kart.pz)
@@ -217,16 +219,20 @@ func _process(dt: float) -> void:
 		bg_kart.model.head.rotation.y = sin(t) * 0.3
 
 func _apply_quality(tr: Track) -> void:
-	var q: int = Game.setting("quality")
+	var q: int = clampi(int(Game.setting("quality")), 0, 3)
 	var vp := get_viewport()
-	# render close to native resolution (FSR 1 sharpening where the Forward+ renderer allows it)
-	# and a small negative mip bias so road/grass textures stay crisp at grazing angles
-	vp.scaling_3d_scale = [0.75, 0.9, 1.0, 1.0][q]
+	# Cap effective 3D render pixel density at 2x reference 720p (1440p max vertical) to hold 60 FPS on HiDPI screens
+	var px_h := maxf(float(DisplayServer.window_get_size().y), 720.0)
+	var dpr_cap := clampf(1440.0 / px_h, 0.65, 1.0)
+	var base_scale: float = [0.75, 0.9, 1.0, 1.0][q]
+	vp.scaling_3d_scale = minf(base_scale, dpr_cap if q < 3 else maxf(dpr_cap, 0.85))
 	var fsr_ok := RenderingServer.get_current_rendering_method() == "forward_plus" and vp.scaling_3d_scale < 1.0
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if fsr_ok else Viewport.SCALING_3D_MODE_BILINEAR
-	vp.fsr_sharpness = 0.3
-	vp.texture_mipmap_bias = [0.0, -0.25, -0.4, -0.5][q]
+	vp.fsr_sharpness = 0.25
+	vp.texture_mipmap_bias = [-0.1, -0.3, -0.45, -0.55][q]
+	vp.msaa_2d = Viewport.MSAA_2X
 	vp.msaa_3d = [Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X, Viewport.MSAA_4X][q]
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q >= 1 else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.mesh_lod_threshold = [2.0, 1.0, 0.6, 0.4][q]
 	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096, 4096][q], true)
 	if tr and tr.sun:

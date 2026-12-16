@@ -636,14 +636,15 @@ func _effects() -> void:
 		p.local_coords = false
 		body.add_child(p)
 		sparks.append(p)
+	var smoke_tex: Texture2D = load("res://assets/sprites/smoke.png")
 	smoke = CPUParticles3D.new()
 	smoke.emitting = false
-	smoke.amount = 20
-	smoke.lifetime = 0.9
+	smoke.amount = 24
+	smoke.lifetime = 0.85
 	var qm := QuadMesh.new()
-	qm.size = Vector2(0.75, 0.75)
+	qm.size = Vector2(0.82, 0.82)
 	var sm := StandardMaterial3D.new()
-	sm.albedo_texture = load("res://assets/sprites/smoke.png")
+	sm.albedo_texture = smoke_tex
 	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	sm.roughness = 1.0
@@ -651,16 +652,18 @@ func _effects() -> void:
 	sm.vertex_color_use_as_albedo = true
 	qm.material = sm
 	smoke.mesh = qm
-	smoke.position = Vector3(0, 0.25, -1.1)
-	smoke.direction = Vector3(0, 0.5, -1)
-	smoke.spread = 25.0
-	smoke.initial_velocity_min = 1.0
-	smoke.initial_velocity_max = 3.0
-	smoke.gravity = Vector3(0, 1.0, 0)
-	smoke.scale_amount_min = 0.6
-	smoke.scale_amount_max = 1.6
+	smoke.position = Vector3(0, 0.22, -0.95)
+	smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	smoke.emission_box_extents = Vector3(0.76, 0.06, 0.14)
+	smoke.direction = Vector3(0, 0.45, -1)
+	smoke.spread = 28.0
+	smoke.initial_velocity_min = 1.2
+	smoke.initial_velocity_max = 3.2
+	smoke.gravity = Vector3(0, 1.1, 0)
+	smoke.scale_amount_min = 0.55
+	smoke.scale_amount_max = 1.55
 	var grad := Gradient.new()
-	grad.set_color(0, Color(0.92, 0.92, 0.95, 0.38))
+	grad.set_color(0, Color(0.95, 0.95, 0.98, 0.46))
 	grad.set_color(1, Color(1, 1, 1, 0.0))
 	smoke.color_ramp = grad
 	smoke.local_coords = false
@@ -677,7 +680,7 @@ func _effects() -> void:
 	fire_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	fire_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	fire_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	fire_mat.albedo_texture = load("res://assets/sprites/smoke.png")
+	fire_mat.albedo_texture = smoke_tex
 	fire_mat.vertex_color_use_as_albedo = true
 	fire_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	fire_mat.disable_receive_shadows = true
@@ -819,9 +822,9 @@ func update_cnk_fx(dt: float, meter: float, dr: int, boost_on: bool, fire_lvl: i
 func add_blob() -> void:
 	if _blob_mat == null:
 		var g := Gradient.new()
-		g.set_color(0, Color(0, 0, 0, 0.62))
+		g.set_color(0, Color(0, 0, 0, 0.64))
 		g.set_color(1, Color(0, 0, 0, 0.0))
-		g.add_point(0.55, Color(0, 0, 0, 0.32))
+		g.add_point(0.55, Color(0, 0, 0, 0.34))
 		var gt := GradientTexture2D.new()
 		gt.gradient = g
 		gt.fill = GradientTexture2D.FILL_RADIAL
@@ -834,14 +837,14 @@ func add_blob() -> void:
 		_blob_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_blob_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		_blob_mat.albedo_texture = gt
-		_blob_mat.render_priority = -1
+		_blob_mat.render_priority = 3
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(2.5, 3.7)
 	blob = MeshInstance3D.new()
 	blob.mesh = pm
 	blob.material_override = _blob_mat
 	blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	blob.position.y = 0.06
+	blob.position.y = 0.072
 	add_child(blob)
 
 ## visible light cones from both headlights (every kart, night tracks only; no real light)

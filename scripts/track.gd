@@ -256,8 +256,13 @@ func _noise_tex(freq: float, seamless := true, normal := false, size := 256, nty
 		t.bump_strength = 6.0
 	return t
 
+static var _tex_cache := {}
+
 func _ptex(n: String, kind: String) -> Texture2D:
-	return load("res://assets/tex/%s_%s.jpg" % [n, kind])
+	var k := "%s_%s" % [n, kind]
+	if not _tex_cache.has(k):
+		_tex_cache[k] = load("res://assets/tex/%s.jpg" % k)
+	return _tex_cache[k]
 
 func _col(h: String) -> Color:
 	return Color.html(h)
@@ -284,31 +289,35 @@ uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_aniso
 uniform sampler2D rnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 void fragment() {
 	vec2 tuv = vec2(UV.x * 2.0, UV.y * 1.25);
-	vec3 t = texture(rtex, tuv, 0.8).rgb;
+	vec3 t = texture(rtex, tuv, -0.18).rgb;
+	t = clamp((t - 0.48) * 1.22 + 0.48, vec3(0.0), vec3(1.0));
 	float n = texture(ntex, vec2(UV.x * 1.5, UV.y * 0.35)).r;
 	float lum = dot(t, vec3(0.3, 0.59, 0.11));
-	vec3 painted = c1.rgb * (0.5 + lum * 1.05);
-	vec3 col = mix(t * mix(vec3(1.0), c1.rgb * 1.7, 0.5), painted, paint);
+	vec3 painted = c1.rgb * (0.48 + lum * 1.12);
+	vec3 col = mix(t * mix(vec3(1.0), c1.rgb * 1.75, 0.52), painted, paint);
 	col *= 0.86 + n * 0.28;
-	col = mix(col, c3.rgb * (0.6 + lum), smoothstep(0.62, 0.86, n) * 0.35);
+	col = mix(col, c3.rgb * (0.62 + lum), smoothstep(0.62, 0.86, n) * 0.35);
 	float worn = exp(-pow((UV.x - 0.5) * 2.6, 2.0));
-	col = mix(col, col * 1.12 + c3.rgb * 0.04, worn * paint);
+	col = mix(col, col * 1.14 + c3.rgb * 0.05, worn * paint);
 	float wander = sin(UV.y * 0.67) * 0.043 + (n - 0.5) * 0.065;
 	float grooves = abs(abs(UV.x - 0.5 - wander) - 0.115);
 	float tread = (1.0 - smoothstep(0.016, 0.059, grooves)) * (0.25 + 0.75 * n);
-	col *= 1.0 - tread * 0.24;
-	float line = (smoothstep(0.03, 0.038, UV.x) * (1.0 - smoothstep(0.058, 0.066, UV.x)) + smoothstep(0.934, 0.942, UV.x) * (1.0 - smoothstep(0.962, 0.97, UV.x))) * paint;
-	col = mix(col, c3.rgb * 1.25, line * 0.45);
+	col *= 1.0 - tread * 0.26;
+	float line = (smoothstep(0.028, 0.036, UV.x) * (1.0 - smoothstep(0.060, 0.068, UV.x)) + smoothstep(0.932, 0.940, UV.x) * (1.0 - smoothstep(0.964, 0.972, UV.x))) * paint;
+	col = mix(col, mix(c3.rgb * 1.3, vec3(0.98, 0.96, 0.88), 0.45), line * 0.65);
+	float dash = (1.0 - smoothstep(0.008, 0.015, abs(UV.x - 0.5))) * step(0.45, fract(UV.y * 0.85)) * paint;
+	col = mix(col, mix(c3.rgb * 1.25, vec3(1.0, 0.92, 0.65), 0.4), dash * 0.32);
 	float e = smoothstep(0.0, 0.09, UV.x) * smoothstep(1.0, 0.91, UV.x);
-	col *= mix(0.62, 1.0, e);
+	col *= mix(0.58, 1.0, e);
 	float tun = COLOR.r;
 	float pool = pow(0.5 + 0.5 * cos(UV.y * 6.28318 * 1.25), 5.0);
 	col *= mix(1.0, 0.6 + 0.9 * pool, tun);
 	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col;
 	ALBEDO = col;
-	ROUGHNESS = clamp(rough - tread * 0.16, 0.2, 1.0);
-	NORMAL_MAP = texture(rnrm, tuv).rgb;
-	NORMAL_MAP_DEPTH = 1.0;
+	ROUGHNESS = clamp(rough - tread * 0.18, 0.18, 1.0);
+	SPECULAR = 0.52;
+	NORMAL_MAP = texture(rnrm, tuv, -0.15).rgb;
+	NORMAL_MAP_DEPTH = 1.15;
 }
 """
 
@@ -338,26 +347,27 @@ void fragment() {
 	vec2 uv = wp.xz;
 	float n = texture(ntex, uv * 0.006).r;
 	float n2 = texture(ntex, uv * 0.045).r;
-	vec3 tint = mix(c1.rgb, c2.rgb, smoothstep(0.3, 0.7, n));
-	tint = mix(tint, c3.rgb, smoothstep(0.6, 0.85, n2) * 0.5);
-	vec3 g = texture(gtex, uv * 0.11, 0.6).rgb;
+	vec3 tint = mix(c1.rgb, c2.rgb, smoothstep(0.28, 0.72, n));
+	tint = mix(tint, c3.rgb, smoothstep(0.58, 0.85, n2) * 0.55);
+	vec3 g = texture(gtex, uv * 0.11, -0.12).rgb;
+	g = clamp((g - 0.48) * 1.18 + 0.48, vec3(0.0), vec3(1.0));
 	float gl = dot(g, vec3(0.3, 0.59, 0.11));
-	vec3 col = mix(g * mix(vec3(1.0), tint * 1.9, 0.55), tint * (0.55 + gl * 1.0), 0.5);
+	vec3 col = mix(g * mix(vec3(1.0), tint * 1.95, 0.58), tint * (0.52 + gl * 1.08), 0.5);
 	float slope = smoothstep(0.92, 0.72, wn.y);
-	vec3 r = texture(rktex, uv * 0.07).rgb * rock.rgb * 1.4;
+	vec3 r = texture(rktex, uv * 0.07, -0.1).rgb * rock.rgb * 1.42;
 	col = mix(col, r, slope);
 	float shore = smoothstep(0.35, -0.6, wp.y + n2 * 0.4);
-	col = mix(col, texture(shtex, uv * 0.14).rgb * mix(vec3(1.0), sand.rgb * 1.5, 0.5), shore);
+	col = mix(col, texture(shtex, uv * 0.14, -0.1).rgb * mix(vec3(1.0), sand.rgb * 1.5, 0.5), shore);
 	// damp, darker and shinier ground just above the waterline
 	float wl = wp.y - water_y;
 	float damp = wet * (1.0 - smoothstep(0.05, 0.8 + n2 * 0.4, wl)) * step(-0.5, wl);
 	col *= 1.0 - damp * 0.32;
 	// large-scale light/dark patches so wide fields don't look tiled
-	col *= 0.9 + 0.2 * smoothstep(0.25, 0.75, texture(ntex, uv * 0.0025).r);
+	col *= 0.88 + 0.24 * smoothstep(0.25, 0.75, texture(ntex, uv * 0.0025).r);
 	ALBEDO = col;
 	ROUGHNESS = mix(mix(rough, 0.95, slope), 0.35, damp);
-	NORMAL_MAP = mix(texture(gnrm, uv * 0.11).rgb, texture(rknrm, uv * 0.07).rgb, slope);
-	NORMAL_MAP_DEPTH = 1.0;
+	NORMAL_MAP = mix(texture(gnrm, uv * 0.11, -0.1).rgb, texture(rknrm, uv * 0.07, -0.1).rgb, slope);
+	NORMAL_MAP_DEPTH = 1.1;
 }
 """
 
@@ -375,18 +385,17 @@ float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 
 void sky() {
 	vec3 d = EYEDIR;
 	float h = clamp(d.y, 0.0, 1.0);
-	vec3 col = mix(hor.rgb, top.rgb, pow(h, 0.55));
-	if (d.y < 0.0) { col = mix(hor.rgb, hor.rgb * 0.8, clamp(-d.y * 4.0, 0.0, 1.0)); }
+	vec3 col = mix(hor.rgb, top.rgb, pow(h, 0.52));
+	col += hor.rgb * 0.14 * exp(-h * 9.0);
+	if (d.y < 0.0) { col = mix(hor.rgb, hor.rgb * 0.78, clamp(-d.y * 4.0, 0.0, 1.0)); }
 	float sd = max(dot(d, LIGHT0_DIRECTION), 0.0);
-	col += sun_col.rgb * (pow(sd, 900.0) * 10.0 + pow(sd, 10.0) * 0.35 + pow(sd, 3.0) * 0.08);
+	col += sun_col.rgb * (pow(sd, 950.0) * 11.0 + pow(sd, 28.0) * 0.42 + pow(sd, 7.0) * 0.22 + pow(sd, 2.5) * 0.07);
 	if (stars > 0.0 && d.y > 0.0) {
 		vec3 cell = floor(d * 260.0);
 		float h1 = hash3(cell);
 		col += vec3(0.9, 0.95, 1.0) * step(0.9975, h1) * stars * smoothstep(0.02, 0.3, d.y) * (0.6 + 0.4 * sin(TIME * 2.0 + h1 * 60.0));
 	}
 	if (aurora > 0.0 && d.y > 0.0) {
-		// northern lights over one half of the sky: two thin waving curtains with vertical streaks,
-		// green at the bottom fading to violet on top
 		vec2 au = d.xz / (d.y + 0.35);
 		float hgt = smoothstep(0.04, 0.16, d.y) * (1.0 - smoothstep(0.35, 0.7, d.y));
 		float side = smoothstep(-0.85, 0.15, dot(normalize(d.xz + vec2(0.0001)), vec2(0.6, -0.8)));
@@ -403,10 +412,13 @@ void sky() {
 	}
 	if (d.y > 0.01) {
 		vec2 uv = d.xz / (d.y + 0.08) * 0.12 + vec2(TIME * 0.002, TIME * 0.001);
-		float n = texture(cloud_noise, uv).r * 0.65 + texture(cloud_noise, uv * 2.6 + 0.3).r * 0.35;
-		float c = smoothstep(1.0 - cloud_amount, 1.0 - cloud_amount + 0.22, n) * smoothstep(0.01, 0.22, d.y);
-		vec3 cc = cloud_col.rgb * mix(0.78, 1.08, smoothstep(0.4, 0.9, n)) + sun_col.rgb * pow(sd, 6.0) * 0.4;
-		col = mix(col, cc, c * 0.92);
+		float n1 = texture(cloud_noise, uv).r;
+		float n2 = texture(cloud_noise, uv * 2.7 + 0.3).r;
+		float n = n1 * 0.64 + n2 * 0.36;
+		float c = smoothstep(1.0 - cloud_amount, 1.0 - cloud_amount + 0.2, n) * smoothstep(0.01, 0.22, d.y);
+		float puff_lit = smoothstep(0.38, 0.88, n + 0.12 * n2);
+		vec3 cc = cloud_col.rgb * mix(0.72, 1.14, puff_lit) + sun_col.rgb * (pow(sd, 5.0) * 0.45 + puff_lit * 0.08);
+		col = mix(col, cc, c * 0.93);
 	}
 	COLOR = col;
 }
@@ -655,24 +667,25 @@ uniform vec4 k1 : source_color;
 uniform vec4 k2 : source_color;
 uniform vec4 glow : source_color;
 uniform float grout = 1.0;
-uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap;
+uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 float h1(float x) { return fract(sin(x * 91.7) * 43758.5); }
 void fragment() {
 	float u = UV.y * 1.6;
 	float id = floor(u);
 	float f = fract(u);
 	float r = h1(id);
-	vec3 base = mix(k1.rgb, k2.rgb, grout > 0.5 ? step(0.5, r) * 0.6 + r * 0.3 : mod(id, 2.0));
-	vec3 t = texture(rtex, vec2(UV.x * 0.7, UV.y * 0.6)).rgb;
+	vec3 base = mix(k1.rgb, k2.rgb, grout > 0.5 ? step(0.5, r) * 0.65 + r * 0.3 : mod(id, 2.0));
+	vec3 t = texture(rtex, vec2(UV.x * 0.7, UV.y * 0.6), -0.1).rgb;
 	float tl = dot(t, vec3(0.3, 0.59, 0.11));
-	vec3 col = base * mix(1.0, 0.65 + tl * 0.8, grout);
+	vec3 col = base * mix(1.04, 0.62 + tl * 0.85, grout);
 	float edge = min(min(f, 1.0 - f) * 6.0, min(UV.x, 1.0 - UV.x) * 9.0);
-	float bev = smoothstep(0.0, 0.35, edge);
-	col *= mix(1.0, mix(0.35, 1.0, bev) * (0.95 + 0.1 * (1.0 - UV.x)), grout);
+	float bev = smoothstep(0.0, 0.34, edge);
+	col *= mix(0.92 + 0.14 * bev, mix(0.32, 1.04, bev) * (0.95 + 0.1 * (1.0 - UV.x)), grout);
 	ALBEDO = col;
-	ROUGHNESS = mix(0.55, 0.9, grout);
+	ROUGHNESS = mix(0.45, 0.86, grout);
+	SPECULAR = 0.55;
 	EMISSION = glow.rgb * (1.0 - bev) * grout * 2.0 * (0.7 + 0.3 * sin(TIME * 2.0 + id));
-	NORMAL_MAP = vec3(0.5 + (UV.x < 0.5 ? -0.25 : 0.25) * (1.0 - bev) * grout, 0.5, 1.0);
+	NORMAL_MAP = vec3(0.5 + (UV.x < 0.5 ? -0.28 : 0.28) * (1.0 - bev) * grout, 0.5, 1.0);
 }
 """
 
@@ -684,8 +697,8 @@ uniform vec4 glow : source_color;
 uniform float top_amt = 0.0;
 uniform float rough = 0.9;
 uniform float ice = 0.0;
-uniform sampler2D tex : source_color, repeat_enable, filter_linear_mipmap;
-uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap;
+uniform sampler2D tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D nrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 varying vec3 wp;
 varying vec3 wn;
 varying float ly;
@@ -1118,6 +1131,7 @@ func _environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.78
 	env.ambient_light_energy = theme["amb"] * 1.85
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
@@ -1136,7 +1150,8 @@ func _environment() -> void:
 		env.glow_hdr_threshold = 1.4
 	env.fog_enabled = true
 	env.fog_light_color = _col(theme["fog"])
-	env.fog_density = theme.get("fog_d", 0.0011) * 0.6
+	env.fog_density = theme.get("fog_d", 0.0011) * 0.62
+	env.fog_aerial_perspective = 0.28
 	env.fog_sky_affect = 0.08
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.38
@@ -1165,14 +1180,14 @@ func _environment() -> void:
 	var q := int(Game.setting("quality"))
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q >= 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = [60.0, 85.0, 110.0, 140.0][clampi(q, 0, 3)]
-	sun.directional_shadow_split_1 = 0.08
-	sun.directional_shadow_split_2 = 0.22
-	sun.directional_shadow_split_3 = 0.5
+	sun.directional_shadow_split_1 = 0.07
+	sun.directional_shadow_split_2 = 0.21
+	sun.directional_shadow_split_3 = 0.48
 	sun.directional_shadow_blend_splits = q >= 2
 	sun.directional_shadow_fade_start = 0.85
-	sun.shadow_bias = 0.04
-	sun.shadow_normal_bias = 1.4
-	sun.shadow_blur = 1.2
+	sun.shadow_bias = 0.03
+	sun.shadow_normal_bias = 1.25
+	sun.shadow_blur = 1.15
 	add_child(sun)
 
 # ---------------------------------------------------------------- decor
@@ -1886,7 +1901,8 @@ func _start_arch() -> void:
 	pm.size = Vector2(half * 2.0, 3.0)
 	line.mesh = pm
 	line.material_override = cm
-	line.position = Vector3(0, 0.07, 0)
+	line.position = Vector3(0, 0.046, 0)
+	line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arch.add_child(line)
 	var stripe_m := _mat("e5392b", 0.55)
 	for sz in [-1.62, 1.62]:
@@ -1895,7 +1911,8 @@ func _start_arch() -> void:
 		spm.size = Vector2(half * 2.0, 0.24)
 		st_mi.mesh = spm
 		st_mi.material_override = stripe_m
-		st_mi.position = Vector3(0, 0.075, sz)
+		st_mi.position = Vector3(0, 0.05, sz)
+		st_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		arch.add_child(st_mi)
 
 func pad_material() -> ShaderMaterial:

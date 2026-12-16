@@ -228,6 +228,7 @@ func _pickups() -> void:
 				n.add_child(q)
 			boxes.append({"n": n, "x": p.x, "y": p.y, "z": p.z, "t": 0.0})
 	var pm := track.pad_material()
+	pm.render_priority = 2
 	for pd in TrackData.TRACKS[track_index]["pads"]:
 		var i := track.idx_at(pd[0])
 		var mi := MeshInstance3D.new()
@@ -235,7 +236,7 @@ func _pickups() -> void:
 		plane.size = Vector2(3.8, 7.0)
 		mi.mesh = plane
 		mi.material_override = pm
-		mi.position = track.pos_at(i, pd[1], 0.08)
+		mi.position = track.pos_at(i, pd[1], 0.064)
 		mi.rotation = Vector3(-atan(track.slope(i)), track.heading_at(i) + PI, 0)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
@@ -270,6 +271,7 @@ func _fruit_mat() -> Material:
 func _physics_process(dt: float) -> void:
 	if not started:
 		return
+	dt = minf(dt, 0.05)
 	t += dt
 	if state == "count":
 		var prev := ceili(count_t)
@@ -337,6 +339,7 @@ func _physics_process(dt: float) -> void:
 func _process(dt: float) -> void:
 	if not started:
 		return
+	dt = minf(dt, 0.05)
 	for k in karts:
 		k.update_visual(dt, t, track)
 	if ghost_kart:
@@ -347,7 +350,7 @@ func _process(dt: float) -> void:
 		n.rotation.x = sin(t * 1.3 + b["x"]) * 0.2
 		n.position.y = b["y"] + sin(t * 2.0 + b["z"]) * 0.15
 		if n.scale.x < 1.0:
-			n.scale = n.scale.lerp(Vector3.ONE, min(1.0, dt * 6.0))
+			n.scale = n.scale.lerp(Vector3.ONE, 1.0 - exp(-6.5 * dt))
 	for i in fruits.size():
 		var f: Dictionary = fruits[i]
 		var sc := 1.0 if f["a"] else 0.0
@@ -367,7 +370,7 @@ func _process(dt: float) -> void:
 	_drive_feedback(dt)
 	if skid_mat:
 		skid_mat.set_shader_parameter("now", t)
-	hud.refresh()
+	hud.refresh(dt)
 
 # ---------------------------------------------------------------- control
 func _player_ctl() -> Dictionary:
@@ -1299,20 +1302,21 @@ func _update_weapons(dt: float) -> void:
 			mines.remove_at(i)
 
 # ---------------------------------------------------------------- effects
+static var _burst_mesh: BoxMesh
+
 func _burst(p: Vector3, cols: Array, n: int, spd: float) -> void:
+	if _burst_mesh == null:
+		_burst_mesh = KartModel.box(0.14, 0.14, 0.14)
+		var mt := StandardMaterial3D.new()
+		mt.vertex_color_use_as_albedo = true
+		mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_burst_mesh.material = mt
 	var cp := CPUParticles3D.new()
 	cp.one_shot = true
 	cp.amount = n
 	cp.lifetime = 0.9
 	cp.explosiveness = 1.0
-	var bm := KartModel.box(0.14, 0.14, 0.14)
-	var mt := StandardMaterial3D.new()
-	mt.vertex_color_use_as_albedo = true
-	mt.emission_enabled = true
-	mt.emission = cols[0]
-	mt.emission_energy_multiplier = 0.6
-	bm.material = mt
-	cp.mesh = bm
+	cp.mesh = _burst_mesh
 	cp.direction = Vector3.UP
 	cp.spread = 80.0
 	cp.initial_velocity_min = spd * 0.4
@@ -1393,20 +1397,26 @@ func _snap_cam() -> void:
 func _camera(dt: float) -> void:
 	var vp := get_viewport().get_visible_rect().size
 	var por := vp.x < vp.y
-	var target_yaw := player.h if player.spin <= 0.0 else cam_yaw
-	cam_yaw += wrapf(target_yaw - cam_yaw, -PI, PI) * min(1.0, dt * 4.5)
-	cam_y = lerp(cam_y, player.py, min(1.0, dt * (5.0 if player.grounded else 2.0)))
-	var dist := 7.4 if por else 5.8
+	var target_yaw := player.h - (player.dr * 0.075 if player.dr != 0 else 0.0) if player.spin <= 0.0 else cam_yaw
+	cam_yaw += wrapf(target_yaw - cam_yaw, -PI, PI) * (1.0 - exp(-5.4 * dt))
+	cam_y = lerpf(cam_y, player.py, 1.0 - exp(-(6.0 if player.grounded else 2.4) * dt))
+	var boost_pull := (0.35 + 0.14 * player.fire_lvl) if player.boost > 0.0 else 0.0
+	var dist := (7.4 if por else 5.8) + boost_pull
 	var hh := 3.3 if por else 2.65
 	if state == "count":
 		var k: float = clamp((count_t - 1.0) / 2.8, 0.0, 1.0)
 		dist += k * 6.0
 		hh += k * 3.0
 	var tgt := Vector3(player.px - sin(cam_yaw) * dist, cam_y + hh, player.pz - cos(cam_yaw) * dist)
-	cam_pos = cam_pos.lerp(tgt, min(1.0, dt * 8.0))
-	var sh := shake * 0.35
-	shake = max(0.0, shake - dt)
-	cam.position = cam_pos + Vector3(randf_range(-sh, sh), randf_range(-sh, sh), 0)
+	cam_pos = cam_pos.lerp(tgt, 1.0 - exp(-9.5 * dt))
+	var sh := shake * shake * 0.42
+	shake = maxf(0.0, shake - dt * 1.45)
+	var shake_off := Vector3(
+		sin(t * 53.0) * 0.65 + cos(t * 89.0) * 0.35,
+		cos(t * 67.0) * 0.65 + sin(t * 97.0) * 0.35,
+		0.0
+	) * sh
+	cam.position = cam_pos + shake_off
 	var look := Vector3(player.px + sin(cam_yaw) * 6.0, cam_y + 2.1, player.pz + cos(cam_yaw) * 6.0)
 	# Bias the sightline toward the upcoming bend while retaining manual steering.
 	if player.s > 0.0 and player.spin <= 0.0:
@@ -1416,10 +1426,11 @@ func _camera(dt: float) -> void:
 		var lead := clampf(player.s / Kart.BASE_TOP, 0.0, 1.0) * lateral * 2.8
 		look += Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)) * lead
 	cam.look_at(look, Vector3.UP)
-	cam_roll = lerp(cam_roll, -player.dr * 0.045 - player.steer_vis * 0.02, min(1.0, dt * 4.0))
+	cam_roll = lerpf(cam_roll, -player.dr * 0.048 - player.steer_vis * 0.024, 1.0 - exp(-5.0 * dt))
 	cam.rotate_object_local(Vector3(0, 0, 1), cam_roll)
-	var fov: float = (76.0 if por else 66.0) + (10.0 if player.boost > 0.0 else 0.0) + max(0.0, player.s - Kart.BASE_TOP) * 0.25
-	cam.fov = lerp(cam.fov, fov, min(1.0, dt * 5.0))
+	var boost_fov := (6.5 + 2.2 * player.fire_lvl) if player.boost > 0.0 else 0.0
+	var fov: float = (76.0 if por else 66.0) + boost_fov + maxf(0.0, player.s - Kart.BASE_TOP) * 0.25
+	cam.fov = lerpf(cam.fov, fov, 1.0 - exp(-5.8 * dt))
 
 func cleanup() -> void:
 	Sfx.set_engine(false)
@@ -1436,7 +1447,7 @@ func _drive_feedback(dt: float) -> void:
 	Sfx.set_rumble(kerb)
 	Sfx.set_scrape(clampf(absf(player.s) / 22.0, 0.25, 1.0) if racing and player.scrape > 0.0 and absf(player.s) > 3.0 else 0.0)
 	if kerb > 0.05:
-		shake = maxf(shake, 0.035 + kerb * 0.05)
+		shake = maxf(shake, 0.04 + kerb * 0.06)
 		kerb_buzz -= dt
 		if kerb_buzz <= 0.0:
 			# short haptic ticks, quicker the faster you cross the kerb blocks
@@ -1453,7 +1464,7 @@ func _wall_hit(k: Kart) -> void:
 		_burst(Vector3(k.wall_x, k.py + 0.4, k.wall_z), [Color(1.0, 0.85, 0.4), Color(1.0, 0.55, 0.15)], int(4 + hit * 10.0), 4.0 + hit * 5.0)
 	if k.is_player:
 		Sfx.play("impact", lerpf(-16.0, -4.0, hit), lerpf(1.15, 0.9, hit))
-		shake = maxf(shake, 0.05 + hit * 0.3)
+		shake = maxf(shake, 0.08 + hit * 0.36)
 		Game.vibrate(int(12 + hit * 50.0))
 	elif d < 30.0 and hit > 0.4:
 		Sfx.play("impact", -12.0 - d * 0.3)
@@ -1467,26 +1478,28 @@ uniform float now = 0.0;
 varying float age;
 void vertex() { age = now - INSTANCE_CUSTOM.r; }
 void fragment() {
-	float edge = smoothstep(0.0, 0.25, UV.x) * smoothstep(1.0, 0.75, UV.x);
+	float edge = smoothstep(0.0, 0.24, UV.x) * smoothstep(1.0, 0.76, UV.x);
+	float groove = 0.88 + 0.12 * cos((UV.x - 0.5) * 18.0);
 	float fade = 1.0 - smoothstep(14.0, 26.0, age);
-	ALBEDO = col.rgb;
-	ROUGHNESS = 0.95;
+	ALBEDO = col.rgb * groove;
+	ROUGHNESS = 0.92;
 	ALPHA = col.a * edge * fade;
 }
 """
 
 func _skid_setup() -> void:
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(0.3, 1.0)
+	pm.size = Vector2(0.32, 1.0)
 	var sh := Shader.new()
 	sh.code = SKID_SHADER
 	skid_mat = ShaderMaterial.new()
 	skid_mat.shader = sh
-	var col := Color(0.03, 0.03, 0.035, 0.42)
+	skid_mat.render_priority = 1
+	var col := Color(0.03, 0.03, 0.035, 0.46)
 	if track.def["theme"] in ["ice", "aurora"]:
-		col = Color(0.55, 0.72, 0.9, 0.35)
+		col = Color(0.55, 0.72, 0.9, 0.38)
 	elif track.def["theme"] in ["beach", "desert", "sunset"]:
-		col = Color(0.4, 0.28, 0.16, 0.35)
+		col = Color(0.4, 0.28, 0.16, 0.38)
 	skid_mat.set_shader_parameter("col", col)
 	pm.material = skid_mat
 	skid_mm = MultiMesh.new()
@@ -1522,7 +1535,7 @@ func _skidmark(k: Kart, c: Dictionary, dt: float) -> void:
 	var b := Basis(Vector3.UP, k.vdir) * Basis(Vector3.RIGHT, pitch)
 	b = b * Basis.from_scale(Vector3(1, 1, len_))
 	for sd in [-1.0, 1.0]:
-		var p: Vector3 = Vector3(k.px, k.py + 0.05, k.pz) + right * (sd * 0.86) - fwd * 0.8 - Vector3(sin(k.vdir), 0, cos(k.vdir)) * (len_ * 0.5)
+		var p: Vector3 = Vector3(k.px, k.py + 0.056, k.pz) + right * (sd * 0.86) - fwd * 0.8 - Vector3(sin(k.vdir), 0, cos(k.vdir)) * (len_ * 0.5)
 		skid_mm.set_instance_transform(skid_i, Transform3D(b, p))
 		skid_mm.set_instance_custom_data(skid_i, Color(t, 0, 0, 0))
 		skid_i = (skid_i + 1) % SKID_N

@@ -18,6 +18,7 @@ var pause_b: Button
 var big_tw: Tween
 var toast_tw: Tween
 var map_pts := PackedVector2Array()
+var map_draw_pts := PackedVector2Array()
 var map_scale := 1.0
 var map_off := Vector2.ZERO
 var roll_i := 0
@@ -34,6 +35,29 @@ var splat_r: ColorRect
 var splat_tw: Tween
 var item_name_l: Label
 var wumpa_icon: Control
+
+const FIRE_COLS := [Color.WHITE, Color.html("ff4a20"), Color.html("ffae2a"), Color.html("3ad8ff")]
+const RANK_COLS := [Color.html("ffcf3a"), Color.html("e2ecfa"), Color.html("f09048")]
+
+static func _hud_pill(px := 14, py := 6, sk := 0.06) -> PanelContainer:
+	var pc := PanelContainer.new()
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.07, 0.14, 0.74)
+	sb.skew = Vector2(sk, 0.0)
+	sb.set_corner_radius_all(14)
+	sb.set_border_width_all(2)
+	sb.border_width_bottom = 4
+	sb.border_color = Color(1.0, 0.82, 0.28, 0.65)
+	sb.shadow_color = Color(0, 0, 0, 0.36)
+	sb.shadow_size = 4
+	sb.shadow_offset = Vector2(0, 2)
+	sb.content_margin_left = px
+	sb.content_margin_right = px
+	sb.content_margin_top = py
+	sb.content_margin_bottom = py
+	pc.add_theme_stylebox_override("panel", sb)
+	return pc
 
 const SPLAT_SHADER := """
 shader_type canvas_item;
@@ -106,65 +130,78 @@ func build() -> void:
 	speed_fx.material = sm
 	root.add_child(speed_fx)
 	var tl := VBoxContainer.new()
-	tl.position = Vector2(24, 14)
+	tl.position = Vector2(20, 12)
+	tl.add_theme_constant_override("separation", 8)
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(tl)
+	var info_pill := _hud_pill(14, 4, 0.07)
+	tl.add_child(info_pill)
+	var info_v := VBoxContainer.new()
+	info_v.add_theme_constant_override("separation", -4)
+	info_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_pill.add_child(info_v)
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tl.add_child(row)
-	pos_l = UiKit.label("1", 86, Color.html("ffcf3a"), 14)
+	info_v.add_child(row)
+	pos_l = UiKit.label("1", 78, Color.html("ffcf3a"), 14)
 	row.add_child(pos_l)
-	pos_of = UiKit.label("/%d" % race.karts.size(), 40, Color.WHITE, 10)
+	pos_of = UiKit.label("/%d" % race.karts.size(), 36, Color.WHITE, 10)
 	pos_of.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	pos_of.size_flags_vertical = Control.SIZE_SHRINK_END
 	row.add_child(pos_of)
 	if race.mode == "trial":
 		pos_l.visible = false
 		pos_of.visible = false
-	lap_l = UiKit.label("TUR 1/3", 32, Color.WHITE, 9)
-	tl.add_child(lap_l)
+	lap_l = UiKit.label("TUR 1/3", 30, Color.WHITE, 9)
+	info_v.add_child(lap_l)
 	map = Control.new()
 	map.custom_minimum_size = Vector2(170, 170)
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map.draw.connect(_draw_map)
 	tl.add_child(map)
 	_prep_map()
-	time_l = UiKit.label("0:00.0", 38, Color.WHITE, 9)
-	time_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	var time_pill := _hud_pill(18, 4, 0.06)
+	time_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	time_pill.offset_left = -96
+	time_pill.offset_right = 96
+	time_pill.offset_top = 10
+	time_pill.offset_bottom = 62
+	root.add_child(time_pill)
+	time_l = UiKit.label("0:00.0", 36, Color.WHITE, 9)
 	time_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	time_l.offset_left = -120
-	time_l.offset_top = 12
-	time_l.size = Vector2(240, 50)
-	root.add_child(time_l)
+	time_pill.add_child(time_l)
 	var tr := HBoxContainer.new()
 	tr.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	tr.offset_left = -330
-	tr.offset_top = 14
-	tr.size = Vector2(306, 100)
+	tr.offset_left = -336
+	tr.offset_top = 12
+	tr.size = Vector2(314, 112)
 	tr.alignment = BoxContainer.ALIGNMENT_END
 	tr.add_theme_constant_override("separation", 14)
 	root.add_child(tr)
 	var fv := VBoxContainer.new()
+	fv.add_theme_constant_override("separation", 6)
 	fv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr.add_child(fv)
 	pause_b = UiKit.button("Meniu", Color.html("26404f"), 26, 116)
-	pause_b.custom_minimum_size = Vector2(116, 56)
+	pause_b.custom_minimum_size = Vector2(116, 54)
 	pause_b.pressed.connect(func(): race.pause_requested.emit())
 	fv.add_child(pause_b)
+	var fpill := _hud_pill(10, 2, 0.06)
+	fv.add_child(fpill)
 	var frow := HBoxContainer.new()
 	frow.alignment = BoxContainer.ALIGNMENT_END
 	frow.add_theme_constant_override("separation", 6)
 	frow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fv.add_child(frow)
+	fpill.add_child(frow)
 	wumpa_icon = Control.new()
-	wumpa_icon.custom_minimum_size = Vector2(36, 36)
+	wumpa_icon.custom_minimum_size = Vector2(34, 34)
 	wumpa_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wumpa_icon.draw.connect(func():
 		if race and race.player and race.player.fruit >= 10:
-			wumpa_icon.draw_circle(Vector2(18, 19), 17.0, Color(1.0, 0.72, 0.12, 0.35 + 0.25 * sin(Time.get_ticks_msec() * 0.01)))
-		UiKit.draw_wumpa(wumpa_icon, Vector2(18, 20), 13.0))
+			wumpa_icon.draw_circle(Vector2(17, 18), 16.0, Color(1.0, 0.72, 0.12, 0.35 + 0.25 * sin(Time.get_ticks_msec() * 0.01)))
+		UiKit.draw_wumpa(wumpa_icon, Vector2(17, 19), 12.5))
 	frow.add_child(wumpa_icon)
-	fruit_l = UiKit.label("0", 38, Color.WHITE, 10)
+	fruit_l = UiKit.label("0", 34, Color.WHITE, 10)
 	fruit_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	frow.add_child(fruit_l)
 	item_box = Control.new()
@@ -210,9 +247,9 @@ func build() -> void:
 	item_name_l = UiKit.label("", 22, Color.WHITE, 7)
 	item_name_l.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	item_name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	item_name_l.offset_left = -330
-	item_name_l.offset_top = 124
-	item_name_l.size = Vector2(306, 30)
+	item_name_l.offset_left = -336
+	item_name_l.offset_top = 128
+	item_name_l.size = Vector2(314, 30)
 	root.add_child(item_name_l)
 	gauge = Control.new()
 	gauge.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -242,12 +279,11 @@ func _draw_gauge() -> void:
 	var u: float = clamp(min(vs.x, vs.y) / 420.0, 0.8, 1.8)
 	var w := 150.0 * u
 	var hgt := 15.0 * u
-	var c := Vector2(vs.x * 0.5, 34.0 + 46.0 * u)
-	var fire_cols := [Color.WHITE, Color.html("ff4a20"), Color.html("ffae2a"), Color.html("3ad8ff")]
+	var c := Vector2(vs.x * 0.5, 42.0 + 46.0 * u)
 	# CNK starting lights during countdown (and brief green flash on GO)
 	var light_a := 1.0 if race.state == "count" else (clampf(1.0 - (race.race_t - 0.35) / 0.5, 0.0, 1.0) if race.state != "podium" and race.race_t < 0.85 else 0.0)
 	if light_a > 0.02:
-		var lc := Vector2(vs.x * 0.5, 88.0 + 34.0 * u)
+		var lc := Vector2(vs.x * 0.5, 96.0 + 34.0 * u)
 		var lr := Rect2(lc - Vector2(77 * u, 20 * u), Vector2(154 * u, 40 * u))
 		gauge.draw_rect(lr, Color(0.04, 0.06, 0.11, 0.86 * light_a))
 		gauge.draw_rect(lr, Color(1.0, 0.82, 0.25, 0.85 * light_a), false, 2.5 * u)
@@ -274,31 +310,34 @@ func _draw_gauge() -> void:
 				gauge.draw_circle(lp - Vector2(3 * u, 3 * u), 3.2 * u, Color(1, 1, 1, 0.75 * light_a))
 			else:
 				gauge.draw_circle(lp, 9.5 * u, Color(0.2, 0.22, 0.28, 0.85 * light_a))
-	# angled CNK speedometer badge
+	# angled CNK speedometer badge (5-point closed outline avoids per-frame array concatenation)
 	var kmh := int(abs(p.s) * 3.9)
-	var fc: Color = fire_cols[clampi(p.fire_lvl, 0, 3)] if p.boost > 0.0 else Color.WHITE
+	var fc: Color = FIRE_COLS[clampi(p.fire_lvl, 0, 3)] if p.boost > 0.0 else Color.WHITE
 	var spd_c := c + Vector2(-w * 0.5 - 52 * u, 4 * u)
-	var bp := PackedVector2Array([
-		spd_c + Vector2(-38 * u, -18 * u),
-		spd_c + Vector2(44 * u, -18 * u),
-		spd_c + Vector2(34 * u, 28 * u),
-		spd_c + Vector2(-46 * u, 28 * u),
-	])
-	gauge.draw_colored_polygon(bp, Color(0.03, 0.07, 0.14, 0.72))
-	gauge.draw_polyline(bp + PackedVector2Array([bp[0]]), fc if p.boost > 0.0 else Color(1.0, 1.0, 1.0, 0.45), 2.0 * u)
+	var p0 := spd_c + Vector2(-38 * u, -18 * u)
+	var p1 := spd_c + Vector2(44 * u, -18 * u)
+	var p2 := spd_c + Vector2(34 * u, 28 * u)
+	var p3 := spd_c + Vector2(-46 * u, 28 * u)
+	gauge.draw_colored_polygon(PackedVector2Array([p0, p1, p2, p3]), Color(0.03, 0.07, 0.14, 0.78))
+	gauge.draw_polyline(PackedVector2Array([p0, p1, p2, p3, p0]), fc if p.boost > 0.0 else Color(1.0, 0.82, 0.28, 0.65), 2.0 * u, true)
 	var sp_frac := clampf(absf(p.s) / 42.0, 0.0, 1.0)
 	if sp_frac > 0.02:
 		gauge.draw_arc(spd_c + Vector2(-2 * u, 6 * u), 33 * u, PI * 0.88, PI * 0.88 + PI * 0.85 * sp_frac, 16, fc, 3.0 * u, true)
 	_txt(gauge, spd_c + Vector2(0, 4 * u), "%d" % kmh, int(29 * u), fc)
-	_txt(gauge, spd_c + Vector2(0, 21 * u), "km/h", int(12 * u), Color(1, 1, 1, 0.82))
-	# CNK turbo reserve flame bar
-	var rr := Rect2(c + Vector2(-w * 0.5, hgt * 0.5 + 10 * u), Vector2(w, 8 * u))
-	gauge.draw_rect(rr.grow(1.5 * u), Color(0, 0, 0, 0.55))
-	var res_col: Color = fire_cols[clampi(p.fire_lvl, 1, 3)] if p.boost > 0.0 else Color.html("ffae2a")
-	gauge.draw_rect(Rect2(rr.position, Vector2(w * clampf(p.reserve / 6.0, 0.0, 1.0), rr.size.y)), res_col)
-	gauge.draw_rect(rr, Color(1, 1, 1, 0.4), false, 1.5 * u)
+	_txt(gauge, spd_c + Vector2(0, 21 * u), "km/h", int(12 * u), Color(1, 1, 1, 0.85))
+	# CNK turbo reserve flame bar with tick divisions
+	var rr := Rect2(c + Vector2(-w * 0.5, hgt * 0.5 + 10 * u), Vector2(w, 9 * u))
+	gauge.draw_rect(rr.grow(2.0 * u), Color(0.03, 0.07, 0.14, 0.72))
+	var res_col: Color = FIRE_COLS[clampi(p.fire_lvl, 1, 3)] if p.boost > 0.0 else Color.html("ffae2a")
+	var res_w := w * clampf(p.reserve / 6.0, 0.0, 1.0)
+	if res_w > 0.5:
+		gauge.draw_rect(Rect2(rr.position, Vector2(res_w, rr.size.y)), res_col)
+		gauge.draw_rect(Rect2(rr.position, Vector2(res_w, rr.size.y * 0.38)), Color(1, 1, 1, 0.28))
+	for tk_i in range(1, 4):
+		var tx_p := rr.position.x + w * 0.25 * tk_i
+		gauge.draw_line(Vector2(tx_p, rr.position.y), Vector2(tx_p, rr.end.y), Color(0, 0, 0, 0.45), 1.2 * u)
+	gauge.draw_rect(rr, Color(1.0, 0.85, 0.35, 0.65) if p.boost > 0.0 else Color(1, 1, 1, 0.48), false, 1.5 * u)
 	# curved CNK power-slide boost tachometer
-	gauge_a = lerp(gauge_a, 1.0 if p.dr != 0 else 0.0, 0.25)
 	if gauge_a < 0.03:
 		return
 	var a := gauge_a
@@ -334,7 +373,7 @@ func _draw_gauge() -> void:
 		gauge.draw_circle(pc, 7.5 * u, Color(0.05, 0.08, 0.14, 0.8 * a))
 		gauge.draw_arc(pc, 7.5 * u, 0, TAU, 18, Color(1.0, 0.85, 0.3, 0.75 * a), 1.5 * u)
 		if k < p.slide_n:
-			gauge.draw_circle(pc, 5.5 * u, Color(fire_cols[min(3, 1 + k)], a))
+			gauge.draw_circle(pc, 5.5 * u, Color(FIRE_COLS[min(3, 1 + k)], a))
 
 func _txt(ci: CanvasItem, c: Vector2, t: String, fs: int, col: Color) -> void:
 	var f: Font = Game.title_font
@@ -390,6 +429,8 @@ func splat(dur: float) -> void:
 	splat_tw.tween_callback(func(): splat_r.visible = false)
 
 func _prep_map() -> void:
+	map_pts.clear()
+	map_draw_pts.clear()
 	var tr: Track = race.track
 	var mn := Vector2(1e9, 1e9)
 	var mx := Vector2(-1e9, -1e9)
@@ -399,29 +440,27 @@ func _prep_map() -> void:
 		mx = mx.max(p)
 		map_pts.append(p)
 	map_pts.append(map_pts[0])
-	map_scale = 150.0 / max(mx.x - mn.x, mx.y - mn.y)
+	map_scale = 146.0 / max(mx.x - mn.x, mx.y - mn.y)
 	map_off = (mn + mx) * 0.5
+	for p in map_pts:
+		map_draw_pts.append(_mp(p.x, p.y))
 
 func _mp(x: float, z: float) -> Vector2:
 	return Vector2(85, 85) + (Vector2(x, z) - map_off) * map_scale
 
 func _draw_map() -> void:
-	map.draw_circle(Vector2(85, 85), 80.0, Color(0.02, 0.06, 0.12, 0.35))
-	map.draw_arc(Vector2(85, 85), 80.0, 0, TAU, 48, Color(1.0, 0.85, 0.3, 0.35), 2.5)
-	var pts := PackedVector2Array()
-	for p in map_pts:
-		pts.append(_mp(p.x, p.y))
-	map.draw_polyline(pts, Color(0, 0, 0, 0.65), 14.0, true)
-	map.draw_polyline(pts, Color.html("f6e2b8"), 7.0, true)
+	map.draw_circle(Vector2(85, 85), 81.0, Color(0.02, 0.06, 0.13, 0.52))
+	map.draw_arc(Vector2(85, 85), 81.0, 0, TAU, 48, Color(1.0, 0.85, 0.3, 0.48), 2.5, true)
+	map.draw_polyline(map_draw_pts, Color(0, 0, 0, 0.72), 14.0, true)
+	map.draw_polyline(map_draw_pts, Color.html("f6e2b8"), 7.0, true)
 	var tr: Track = race.track
 	var s := _mp(tr.px[0], tr.pz[0])
 	map.draw_rect(Rect2(s - Vector2(7, 3), Vector2(14, 6)), Color.html("222222"))
 	map.draw_rect(Rect2(s - Vector2(6, 2), Vector2(12, 4)), Color.WHITE)
-	var list: Array = race.ranked.duplicate()
-	list.reverse()
 	if race.ghost_kart:
 		map.draw_circle(_mp(race.ghost_kart.px, race.ghost_kart.pz), 6.0, Color(0.5, 0.9, 1.0, 0.8))
-	for k in list:
+	for ri in range(race.ranked.size() - 1, -1, -1):
+		var k: Kart = race.ranked[ri]
 		var c := Color.html(k.ch["kart"])
 		var p := _mp(k.px, k.pz)
 		if k.is_player:
@@ -457,11 +496,10 @@ func _draw_item() -> void:
 	if juiced and not rolling and p.item != "":
 		item_box.draw_rect(Rect2(Vector2(10, 10), Vector2(90, 90)), Color(1.0, 0.72, 0.18, 0.35 + 0.25 * pulse), false, 3.0)
 
-func refresh() -> void:
+func refresh(dt := 0.016) -> void:
 	var p: Kart = race.player
 	pos_l.text = str(p.rank)
-	var rcols := [Color.html("ffcf3a"), Color.html("e2ecfa"), Color.html("f09048")]
-	pos_l.label_settings.font_color = rcols[p.rank - 1] if p.rank >= 1 and p.rank <= 3 else Color.WHITE
+	pos_l.label_settings.font_color = RANK_COLS[p.rank - 1] if p.rank >= 1 and p.rank <= 3 else Color.WHITE
 	lap_l.text = "TUR %d/%d" % [clamp(p.lap + 1, 1, race.laps), race.laps]
 	time_l.text = Game.fmt_time(p.time if p.fin else race.race_t)
 	fruit_l.text = "%d" % p.fruit
@@ -470,7 +508,8 @@ func refresh() -> void:
 		wumpa_icon.queue_redraw()
 	if p.roll > 0.0:
 		roll_i += 1
-	speed_amt = lerp(speed_amt, (0.6 + 0.22 * p.fire_lvl) if p.boost > 0.0 else 0.0, 0.12)
+	gauge_a = lerpf(gauge_a, 1.0 if p.dr != 0 else 0.0, 1.0 - exp(-16.0 * dt))
+	speed_amt = lerpf(speed_amt, (0.6 + 0.22 * p.fire_lvl) if p.boost > 0.0 else 0.0, 1.0 - exp(-7.5 * dt))
 	item_name_l.text = "" if (p.item == "" or p.roll > 0.0) else (Race.ITEM_NAMES.get(p.item, "") + (" SUPER!" if p.fruit >= 10 else ""))
 	gauge.queue_redraw()
 	var st := Color(0.55, 0.92, 1.0) if p.fire_lvl >= 3 else (Color(1.0, 0.88, 0.55) if p.fire_lvl == 2 else Color(1.0, 0.97, 0.9))

@@ -66,14 +66,19 @@ func play(n: String, vol_db := 0.0, pitch := 1.0) -> void:
 func play_music(n: String) -> void:
 	if n == _music_name and music.playing:
 		return
+	var path := "res://assets/audio/music_%s.wav" % n
+	if not streams.has("music_" + n):
+		if not ResourceLoader.exists(path):
+			return
+		var loaded = load(path)
+		if loaded is AudioStreamWAV:
+			loaded.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			loaded.loop_begin = 0
+			loaded.loop_end = loaded.data.size() / 2
+		streams["music_" + n] = loaded
 	_music_name = n
-	var s = load("res://assets/audio/music_%s.wav" % n)
-	if s is AudioStreamWAV:
-		s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		s.loop_begin = 0
-		s.loop_end = s.data.size() / 2
-	music.stream = s
-	if Game.setting("music"):
+	music.stream = streams["music_" + n]
+	if Game.setting("music") and music.stream != null:
 		music.play()
 
 func refresh_music() -> void:
