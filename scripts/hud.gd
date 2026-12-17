@@ -36,8 +36,8 @@ var splat_tw: Tween
 var item_name_l: Label
 var wumpa_icon: Control
 
-const FIRE_COLS := [Color.WHITE, Color.html("ff4a20"), Color.html("ffae2a"), Color.html("3ad8ff")]
-const RANK_COLS := [Color.html("ffcf3a"), Color.html("e2ecfa"), Color.html("f09048")]
+const FIRE_COLS := [Color.WHITE, Color(1.0, 0.29, 0.125), Color(1.0, 0.682, 0.165), Color(0.227, 0.847, 1.0)]
+const RANK_COLS := [Color(1.0, 0.812, 0.227), Color(0.886, 0.925, 0.98), Color(0.941, 0.565, 0.282)]
 
 static func _hud_pill(px := 14, py := 6, sk := 0.06) -> PanelContainer:
 	var pc := PanelContainer.new()
@@ -451,8 +451,9 @@ func _mp(x: float, z: float) -> Vector2:
 func _draw_map() -> void:
 	map.draw_circle(Vector2(85, 85), 81.0, Color(0.02, 0.06, 0.13, 0.52))
 	map.draw_arc(Vector2(85, 85), 81.0, 0, TAU, 48, Color(1.0, 0.85, 0.3, 0.48), 2.5, true)
-	map.draw_polyline(map_draw_pts, Color(0, 0, 0, 0.72), 14.0, true)
-	map.draw_polyline(map_draw_pts, Color.html("f6e2b8"), 7.0, true)
+	if map_draw_pts.size() >= 2:
+		map.draw_polyline(map_draw_pts, Color(0, 0, 0, 0.72), 14.0, true)
+		map.draw_polyline(map_draw_pts, Color.html("f6e2b8"), 7.0, true)
 	var tr: Track = race.track
 	var s := _mp(tr.px[0], tr.pz[0])
 	map.draw_rect(Rect2(s - Vector2(7, 3), Vector2(14, 6)), Color.html("222222"))

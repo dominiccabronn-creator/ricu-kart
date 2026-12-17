@@ -174,6 +174,18 @@ func _pickups() -> void:
 	var edge_z := KartModel.box(0.16, 0.16, 1.4)
 	var edge_y := KartModel.box(0.16, 1.4, 0.16)
 	var stud_mesh := KartModel.box(0.22, 0.22, 0.22)
+	var crate_parts := [[box_mesh, Transform3D.IDENTITY, 0]]
+	for e in 4:
+		var sy := 0.65 if e < 2 else -0.65
+		var sz := 0.65 if e % 2 == 0 else -0.65
+		crate_parts.append([edge_x, Transform3D(Basis.IDENTITY, Vector3(0, sy, sz)), 1])
+		crate_parts.append([edge_z, Transform3D(Basis.IDENTITY, Vector3(sz, sy, 0)), 1])
+	for sx in [-0.65, 0.65]:
+		for sz2 in [-0.65, 0.65]:
+			crate_parts.append([edge_y, Transform3D(Basis.IDENTITY, Vector3(sx, 0, sz2)), 1])
+			for sy2 in [-0.65, 0.65]:
+				crate_parts.append([stud_mesh, Transform3D(Basis.IDENTITY, Vector3(sx, sy2, sz2)), 2])
+	var crate_mesh := track.merge(crate_parts, [box_mat, frame_mat, stud_mat])
 	var font = Game.title_font
 	var w: float = TrackData.TRACKS[track_index]["width"]
 	for f in TrackData.TRACKS[track_index]["boxes"]:
@@ -184,35 +196,8 @@ func _pickups() -> void:
 			n.position = p
 			add_child(n)
 			var mi := MeshInstance3D.new()
-			mi.mesh = box_mesh
-			mi.material_override = box_mat
+			mi.mesh = crate_mesh
 			n.add_child(mi)
-			for e in 4:
-				var sy := 0.65 if e < 2 else -0.65
-				var sz := 0.65 if e % 2 == 0 else -0.65
-				var ex := MeshInstance3D.new()
-				ex.mesh = edge_x
-				ex.material_override = frame_mat
-				ex.position = Vector3(0, sy, sz)
-				n.add_child(ex)
-				var ez := MeshInstance3D.new()
-				ez.mesh = edge_z
-				ez.material_override = frame_mat
-				ez.position = Vector3(sz, sy, 0)
-				n.add_child(ez)
-			for sx in [-0.65, 0.65]:
-				for sz2 in [-0.65, 0.65]:
-					var ey := MeshInstance3D.new()
-					ey.mesh = edge_y
-					ey.material_override = frame_mat
-					ey.position = Vector3(sx, 0, sz2)
-					n.add_child(ey)
-					for sy2 in [-0.65, 0.65]:
-						var st := MeshInstance3D.new()
-						st.mesh = stud_mesh
-						st.material_override = stud_mat
-						st.position = Vector3(sx, sy2, sz2)
-						n.add_child(st)
 			for face in 4:
 				var q := Label3D.new()
 				q.text = "?"

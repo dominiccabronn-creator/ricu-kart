@@ -50,7 +50,15 @@ jobs:
           ls "$SDK" || true
 
       - name: Import assets
-        run: godot --headless --import 2>&1 | tee import.log || true
+        run: |
+          godot --headless --import 2>&1 | tee import.log || true
+          ! grep -E "Parse Error|SCRIPT ERROR|Compile Error|Failed to load script" import.log
+
+      - name: Run automated Godot functional tests
+        run: |
+          timeout 180 godot --headless -- --ci-flow 2>&1 | tee test.log
+          grep -q "CI_FLOW_PASSED" test.log
+          ! grep -E "SCRIPT ERROR|Parse Error|Compile Error|CI_FLOW_FAILED" test.log
 
       - name: Export APK
         env:

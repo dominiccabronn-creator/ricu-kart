@@ -2,7 +2,7 @@
 
 Joc de curse cu karturi 3D pentru Android, făcut în Godot 4.4: un omagiu adus jocurilor de kart arcade de pe console, cu personaje și piste originale.
 
-## Ce conține (versiunea 0.15.0)
+## Ce conține (versiunea 0.15.1)
 
 - 9 piloți în 4 clase (Echilibrat, Accelerație, Viteză, Viraj): Ricu, Vulpița, Broscu, Ursu, Pingo, Pisi, Lupu, Bufnița, Crocu; 8 karturi în fiecare cursă
 - 18 piste tematice, cu relief și salturi: Plaja Însorită, Templul din Junglă, Vulcanul Fierbinte, Ghețarul Strălucitor (aderență redusă), plus din 0.4:

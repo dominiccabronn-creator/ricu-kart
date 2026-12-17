@@ -20,7 +20,9 @@ func _ready() -> void:
 	_inputs()
 	get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	get_tree().root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-	get_viewport().size_changed.connect(func(): _apply_quality(race.track if race else bg_track))
+	get_viewport().size_changed.connect(func():
+		var active_tr: Track = race.track if is_instance_valid(race) else (bg_track if is_instance_valid(bg_track) else null)
+		_apply_quality(active_tr))
 	ui = CanvasLayer.new()
 	ui.layer = 10
 	ui.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -61,6 +63,116 @@ func _ready() -> void:
 		Engine.time_scale = float(test["scale"])
 	if test.has("secs"):
 		_run_test()
+	if test.has("ci-flow"):
+		_run_ci_flow()
+
+func _find_button(node: Node, prefix: String) -> Button:
+	if node is Button:
+		var b := node as Button
+		if b.text == prefix or b.text.begins_with(prefix + "\n") or b.text.begins_with(prefix + " "):
+			return b
+	for c in node.get_children():
+		var found := _find_button(c, prefix)
+		if found:
+			return found
+	return null
+
+func _ci_assert(cond: bool, msg: String) -> bool:
+	if not cond:
+		push_error("CI_FLOW_FAILED: " + msg)
+		print("CI_FLOW_FAILED: " + msg)
+		get_tree().quit(1)
+		return false
+	return true
+
+func _run_ci_flow() -> void:
+	await get_tree().process_frame
+	# 1. Verify title screen and enter quick race -> character select
+	var b_quick := _find_button(screen, "Cursă rapidă")
+	if not _ci_assert(b_quick != null, "Title button 'Cursă rapidă' missing"):
+		return
+	b_quick.pressed.emit()
+	await get_tree().process_frame
+	var b_char_next := _find_button(screen, "Înainte")
+	if not _ci_assert(b_char_next != null, "Character screen 'Înainte' button missing"):
+		return
+	b_char_next.pressed.emit()
+	await get_tree().process_frame
+	# 2. Track screen: verify selecting a track does NOT auto-start, and 'Înainte' button exists
+	var b_track := _find_button(screen, TrackData.TRACKS[4]["name"])
+	var b_track_next := _find_button(screen, "Înainte")
+	if not _ci_assert(b_track != null and b_track_next != null, "Track button or track 'Înainte' button missing"):
+		return
+	b_track.pressed.emit()
+	await get_tree().process_frame
+	if not _ci_assert(int(Game.sel["track"]) == 4 and race == null, "Selecting track should select without immediately starting"):
+		return
+	# 3. Click 'Înainte' -> race must launch cleanly without freezing
+	b_track_next.pressed.emit()
+	await get_tree().process_frame
+	if not _ci_assert(race != null and race.started and race.track_index == 4 and race.hud != null and race.player != null and race.karts.size() == 8, "Quick race failed to start from track 'Înainte' button"):
+		return
+	race.autopilot = true
+	Engine.time_scale = 3.0
+	for _f in 140:
+		await get_tree().physics_frame
+	Engine.time_scale = 1.0
+	if not _ci_assert(race.state == "race" and race.race_t > 1.0 and race.player.s > 5.0, "Race did not progress past countdown or player did not move (state=%s t=%.2f s=%.2f)" % [race.state, race.race_t, race.player.s]):
+		return
+	# Trigger boost, drift visual, and item use to exercise FX & HUD refresh
+	race.player.give_boost(0.8, 2)
+	race.player.fruit = 10
+	race.player.item = "racheta"
+	race.use_item(race.player)
+	for _f2 in 15:
+		await get_tree().process_frame
+	_pause()
+	await get_tree().process_frame
+	_end_race()
+	await get_tree().process_frame
+	# 4. Time trial flow with track selection + 'Înainte'
+	pending_mode = "trial"
+	show_tracks()
+	await get_tree().process_frame
+	var b_t17 := _find_button(screen, TrackData.TRACKS[17]["name"])
+	var b_tn := _find_button(screen, "Înainte")
+	if not _ci_assert(b_t17 != null and b_tn != null, "Trial track or 'Înainte' button missing"):
+		return
+	b_t17.pressed.emit()
+	b_tn.pressed.emit()
+	await get_tree().process_frame
+	if not _ci_assert(race != null and race.started and race.mode == "trial" and race.track_index == 17 and race.karts.size() == 1, "Trial race failed to start"):
+		return
+	_end_race()
+	await get_tree().process_frame
+	# 5. Cup flow with cup selection + 'Înainte'
+	pending_mode = "cup"
+	show_cups()
+	await get_tree().process_frame
+	var b_cup := _find_button(screen, Game.CUPS[2]["name"])
+	var b_cn := _find_button(screen, "Înainte")
+	if not _ci_assert(b_cup != null and b_cn != null, "Cup button or cup 'Înainte' button missing"):
+		return
+	b_cup.pressed.emit()
+	if not _ci_assert(int(Game.sel["cup"]) == 2 and race == null, "Selecting cup should select without immediately starting"):
+		return
+	b_cn.pressed.emit()
+	await get_tree().process_frame
+	if not _ci_assert(race != null and race.started and race.mode == "cup" and race.karts.size() == 8, "Cup race failed to start"):
+		return
+	_end_race()
+	await get_tree().process_frame
+	# 6. Verify all 18 tracks build cleanly
+	for ti in TrackData.TRACKS.size():
+		var tr := Track.new()
+		add_child(tr)
+		tr.build(TrackData.TRACKS[ti])
+		if not _ci_assert(tr.N > 100 and tr.sun != null and tr.env != null, "Track %d failed to build" % ti):
+			return
+		tr.queue_free()
+	await get_tree().process_frame
+	print("CI_FLOW_PASSED: menu, pilot, track+Inainte, race, boost/item/pause, trial, cup, and all 18 tracks OK")
+	get_tree().quit(0)
 
 func _run_test() -> void:
 	var secs := float(test["secs"])
@@ -403,15 +515,41 @@ func _diff_row(parent: Control) -> void:
 					sb.border_color = Color.html("ffe04a") if st == "focus" else col.darkened(0.42)
 					nb.add_theme_stylebox_override(st, sb))
 
+func _style_select(b: Button, col: Color, selected: bool) -> void:
+	for st in ["normal", "hover", "focus", "pressed"]:
+		var sb: StyleBoxFlat = b.get_theme_stylebox(st).duplicate()
+		var c := col.lightened(0.16 if selected else (0.08 if st == "hover" else 0.0))
+		if st == "pressed":
+			c = col.darkened(0.1)
+		sb.bg_color = c
+		if selected or st == "focus":
+			sb.border_width_left = 4
+			sb.border_width_right = 4
+			sb.border_width_top = 4
+			sb.border_width_bottom = 8
+			sb.border_color = Color.html("ffe04a")
+		else:
+			sb.border_width_left = 2
+			sb.border_width_right = 2
+			sb.border_width_top = 2
+			sb.border_width_bottom = 2 if st == "pressed" else 8
+			sb.border_color = col.darkened(0.42)
+		b.add_theme_stylebox_override(st, sb)
+
 func show_tracks() -> void:
 	_clear()
 	_shade(0.45)
-	var v := _center_box(12)
-	var h := UiKit.label("Contra cronometru" if pending_mode == "trial" else "Alege pista", 52, Color.html("ffcf3a"), 14)
+	var v := _center_box(10)
+	var h := UiKit.label("Contra cronometru" if pending_mode == "trial" else "Alege pista", 50, Color.html("ffcf3a"), 14)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
+	var sel_idx: int = clampi(int(Game.sel.get("track", 0)), 0, TrackData.TRACKS.size() - 1)
+	Game.sel["track"] = sel_idx
+	var sel_l := UiKit.label("", 26, Color.WHITE, 8)
+	sel_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(sel_l)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(1180, 300)
+	scroll.custom_minimum_size = Vector2(1180, 265)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(scroll)
 	var grid := GridContainer.new()
@@ -420,6 +558,14 @@ func show_tracks() -> void:
 	grid.add_theme_constant_override("v_separation", 10)
 	scroll.add_child(grid)
 	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a", "6a3aa0", "2a9a5a", "e5392b", "e8742a", "2a8ab0", "e04a8a"]
+	var tbtns: Array[Button] = []
+	var upd_sel := func():
+		var ti: int = clampi(int(Game.sel["track"]), 0, TrackData.TRACKS.size() - 1)
+		var td_sel: Dictionary = TrackData.TRACKS[ti]
+		var best_t: float = Game.data["best"].get(str(ti), 0.0)
+		sel_l.text = "Pistă selectată: %s%s" % [td_sel["name"], (" · Record " + Game.fmt_time(best_t)) if pending_mode == "trial" else ""]
+		for j in tbtns.size():
+			_style_select(tbtns[j], Color.html(cols[j % cols.size()]), j == ti)
 	for i in TrackData.TRACKS.size():
 		var td: Dictionary = TrackData.TRACKS[i]
 		var best: float = Game.data["best"].get(str(i), 0.0)
@@ -427,30 +573,51 @@ func show_tracks() -> void:
 		if pending_mode == "trial":
 			txt += "\nrecord " + Game.fmt_time(best)
 		var b := UiKit.button(txt, Color.html(cols[i % cols.size()]), 22, 380)
-		b.custom_minimum_size = Vector2(385, 80 if pending_mode == "trial" else 62)
-		b.pressed.connect(func(): start_race(pending_mode, i))
+		b.custom_minimum_size = Vector2(385, 76 if pending_mode == "trial" else 60)
+		b.pressed.connect(func():
+			Game.sel["track"] = i
+			upd_sel.call())
 		grid.add_child(b)
-		if i == 0:
-			b.grab_focus()
+		tbtns.append(b)
+	upd_sel.call()
 	if pending_mode != "trial":
 		_diff_row(v)
+	var nav := HBoxContainer.new()
+	nav.alignment = BoxContainer.ALIGNMENT_CENTER
+	nav.add_theme_constant_override("separation", 16)
+	v.add_child(nav)
 	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
 	back.pressed.connect(show_chars)
-	v.add_child(back)
+	nav.add_child(back)
+	var nxt := UiKit.button("Înainte", Color.html("ff8a1f"), 30, 240)
+	nxt.pressed.connect(func(): start_race(pending_mode, clampi(int(Game.sel["track"]), 0, TrackData.TRACKS.size() - 1)))
+	nav.add_child(nxt)
+	nxt.grab_focus()
 
 func show_cups() -> void:
 	_clear()
 	_shade(0.45)
-	var v := _center_box(14)
-	var h := UiKit.label("Cupe", 56, Color.html("ffcf3a"), 14)
+	var v := _center_box(12)
+	var h := UiKit.label("Cupe", 52, Color.html("ffcf3a"), 14)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
+	var sel_cup: int = clampi(int(Game.sel.get("cup", 0)), 0, Game.CUPS.size() - 1)
+	Game.sel["cup"] = sel_cup
+	var sel_l := UiKit.label("", 26, Color.WHITE, 8)
+	sel_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(sel_l)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 24)
-	grid.add_theme_constant_override("v_separation", 12)
+	grid.add_theme_constant_override("v_separation", 10)
 	v.add_child(grid)
 	var ccols := ["e5392b", "c8643c", "8e44c4", "2f9e44", "4a3a9a", "e8742a"]
+	var cbtns: Array[Button] = []
+	var upd_cup := func():
+		var ci_sel: int = clampi(int(Game.sel["cup"]), 0, Game.CUPS.size() - 1)
+		sel_l.text = "Cupă selectată: %s" % Game.CUPS[ci_sel]["name"]
+		for j in cbtns.size():
+			_style_select(cbtns[j], Color.html(ccols[j % ccols.size()]), j == ci_sel)
 	for ci in Game.CUPS.size():
 		var cup: Dictionary = Game.CUPS[ci]
 		var names := []
@@ -460,22 +627,34 @@ func show_cups() -> void:
 		var cell := VBoxContainer.new()
 		cell.add_theme_constant_override("separation", 4)
 		grid.add_child(cell)
-		var b := UiKit.button("%s%s" % [cup["name"], ("  · locul %s" % best) if best else ""], Color.html(ccols[ci % ccols.size()]), 26, 540)
+		var b := UiKit.button("%s%s" % [cup["name"], ("  · locul %s" % best) if best else ""], Color.html(ccols[ci % ccols.size()]), 25, 540)
 		b.pressed.connect(func():
-			Game.cup_state = {"cup": ci, "race": 0, "points": {}}
-			start_race("cup", cup["tracks"][0]))
+			Game.sel["cup"] = ci
+			upd_cup.call())
 		cell.add_child(b)
-		var l := UiKit.label(" · ".join(names), 19, Color.WHITE, 9, false)
+		cbtns.append(b)
+		var l := UiKit.label(" · ".join(names), 18, Color.WHITE, 9, false)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.custom_minimum_size = Vector2(540, 0)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cell.add_child(l)
-		if ci == 0:
-			b.grab_focus()
+	upd_cup.call()
 	_diff_row(v)
+	var nav := HBoxContainer.new()
+	nav.alignment = BoxContainer.ALIGNMENT_CENTER
+	nav.add_theme_constant_override("separation", 16)
+	v.add_child(nav)
 	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
 	back.pressed.connect(show_chars)
-	v.add_child(back)
+	nav.add_child(back)
+	var nxt := UiKit.button("Înainte", Color.html("ff8a1f"), 30, 240)
+	nxt.pressed.connect(func():
+		var ci_go: int = clampi(int(Game.sel["cup"]), 0, Game.CUPS.size() - 1)
+		var cup_go: Dictionary = Game.CUPS[ci_go]
+		Game.cup_state = {"cup": ci_go, "race": 0, "points": {}}
+		start_race("cup", cup_go["tracks"][0]))
+	nav.add_child(nxt)
+	nxt.grab_focus()
 
 func show_settings() -> void:
 	_clear()
