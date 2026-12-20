@@ -494,21 +494,23 @@ func _pickup_checks(k: Kart, dt := 0.016) -> void:
 func _update_draft(dt: float) -> void:
 	if karts.size() < 2:
 		return
-	for k in karts:
+	for kv in karts:
+		var k: Kart = kv
 		if k.fin or k.spin > 0.0 or k.s < 16.0 or k.draft_cd > 0.0:
 			k.draft_t = maxf(0.0, k.draft_t - dt * 1.5)
 			continue
-		var fx_ := sin(k.h)
-		var fz := cos(k.h)
+		var fx_: float = sin(k.h)
+		var fz: float = cos(k.h)
 		var in_wake := false
-		for o in karts:
+		for ov in karts:
+			var o: Kart = ov
 			if o == k or absf(k.py - o.py) > 2.4:
 				continue
-			var dx := o.px - k.px
-			var dz := o.pz - k.pz
-			var along := dx * fx_ + dz * fz
+			var dx: float = o.px - k.px
+			var dz: float = o.pz - k.pz
+			var along: float = dx * fx_ + dz * fz
 			if along > 2.2 and along < 17.0:
-				var perp := absf(dx * fz - dz * fx_)
+				var perp: float = absf(dx * fz - dz * fx_)
 				if perp < 2.05 and cos(k.h - o.h) > 0.68:
 					in_wake = true
 					break
