@@ -119,11 +119,21 @@ func _run_ci_flow() -> void:
 	Engine.time_scale = 1.0
 	if not _ci_assert(race.state == "race" and race.race_t > 1.0 and race.player.s > 5.0, "Race did not progress past countdown or player did not move (state=%s t=%.2f s=%.2f)" % [race.state, race.race_t, race.player.s]):
 		return
-	# Trigger boost, drift visual, and item use to exercise FX & HUD refresh
+	# Trigger boost, slipstream drafting, aerial trick, and item use to exercise FX & HUD refresh
 	race.player.give_boost(0.8, 2)
+	race.player.draft_t = 0.95
+	race.player.trick_t = 0.35
+	race.kart_event(race.player, "trick_air")
+	race.kart_event(race.player, "draft")
 	race.player.fruit = 10
 	race.player.item = "racheta"
 	race.use_item(race.player)
+	Sfx.set_music_pitch(1.06)
+	for mname in ["beach", "jungle", "volcano", "ice", "menu"]:
+		Sfx.play_music(mname)
+		var ms = Sfx.streams.get("music_" + mname)
+		if not _ci_assert(ms is AudioStreamWAV and ms.loop_mode == AudioStreamWAV.LOOP_FORWARD and ms.get_length() > 20.0, "Music '%s' failed to load or loop cleanly" % mname):
+			return
 	for _f2 in 15:
 		await get_tree().process_frame
 	_pause()
@@ -875,9 +885,9 @@ func _on_finished(res: Dictionary) -> void:
 
 func _cup_final() -> void:
 	var pts: Dictionary = Game.cup_state["points"]
-	var order := range(6)
+	var order: Array = Game.cup_state.get("roster", range(Game.CHARS.size())).duplicate()
 	order.sort_custom(func(a, b): return pts.get(str(a), 0) > pts.get(str(b), 0))
-	var my_place := order.find(Game.sel["char"]) + 1
+	var my_place := maxi(1, order.find(Game.sel["char"]) + 1)
 	var key := str(Game.cup_state["cup"])
 	var prev = Game.data["cups"].get(key)
 	if prev == null or my_place < int(prev):

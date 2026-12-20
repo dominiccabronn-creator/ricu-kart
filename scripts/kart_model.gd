@@ -31,7 +31,30 @@ var wheel_glow_mat: StandardMaterial3D
 var boost_ring: MeshInstance3D
 var boost_ring_mat: StandardMaterial3D
 var boost_ring_t := 0.0
+var aero_trails: Array[MeshInstance3D] = []
+var aero_mat: ShaderMaterial
+var aero_amt := 0.0
 var _gl_compat := false
+
+const AERO_SHADER := """
+shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled, shadows_disabled;
+uniform vec4 col : source_color = vec4(0.75, 0.94, 1.0, 1.0);
+uniform float amt = 0.0;
+varying float ly;
+void vertex() {
+	ly = VERTEX.y;
+	float u = clamp(0.5 - VERTEX.y / 3.2, 0.0, 1.0);
+	VERTEX.x += sin(TIME * 22.0 + u * 7.0) * 0.045 * u;
+	VERTEX.z += cos(TIME * 19.0 + u * 6.0) * 0.03 * u;
+}
+void fragment() {
+	float u = clamp(0.5 - ly / 3.2, 0.0, 1.0);
+	float pulse = 0.78 + 0.22 * sin(u * 14.0 - TIME * 28.0);
+	ALBEDO = col.rgb * pulse;
+	ALPHA = (1.0 - u) * (1.0 - u) * amt * 0.62;
+}
+"""
 
 const SHIELD_SHADER := """
 shader_type spatial;
@@ -384,9 +407,19 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	# chunky stylized rear spoiler wing
 	part(box(1.74, 0.09, 0.48), trim, Vector3(0, 1.28, -1.2), Vector3(0.16, 0, 0))
 	part(box(1.48, 0.06, 0.22), carbon, Vector3(0, 1.12, -1.34), Vector3(0.3, 0, 0))
+	if not ghost:
+		aero_mat = ShaderMaterial.new()
+		var ash := Shader.new()
+		ash.code = AERO_SHADER
+		aero_mat.shader = ash
+	var trail_mesh := cyl(0.065, 0.006, 3.2, 8)
 	for s in [-1.0, 1.0]:
 		part(box(0.065, 0.48, 0.62), paint_m, Vector3(s * 0.88, 1.16, -1.2))
 		part(box(0.08, 0.46, 0.08), carbon, Vector3(s * 0.34, 1.02, -1.12))
+		if not ghost:
+			var tr_mi := part(trail_mesh, aero_mat, Vector3(s * 0.88, 1.34, -2.95), Vector3(PI / 2, 0, 0), Vector3.ONE, null, false)
+			tr_mi.visible = false
+			aero_trails.append(tr_mi)
 	part(cyl(0.08, 0.08, 1.5, 12), chrome, Vector3(0, 0.32, -1.38), Vector3(0, 0, PI / 2))
 	# chunky CNK wheels: wide treads, kart-colored racing sidewall rings, metallic star rims & glowing hubs
 	for w in [[-1.0, 0.84, true], [1.0, 0.84, true], [-1.0, -0.82, false], [1.0, -0.82, false]]:
@@ -785,7 +818,7 @@ func trigger_boost_ring(lvl: int) -> void:
 	boost_ring_mat.albedo_color = Color(c.r, c.g, c.b, 0.65 if _gl_compat else 0.9)
 	boost_ring_mat.emission = c
 
-func update_cnk_fx(dt: float, meter: float, dr: int, boost_on: bool, fire_lvl: int, invuln_on: bool) -> void:
+func update_cnk_fx(dt: float, meter: float, dr: int, boost_on: bool, fire_lvl: int, invuln_on: bool, draft_amt := 0.0, trick_on := false) -> void:
 	if ghost:
 		return
 	if boost_ring and boost_ring_mat and boost_ring_t > 0.0:
@@ -798,6 +831,16 @@ func update_cnk_fx(dt: float, meter: float, dr: int, boost_on: bool, fire_lvl: i
 			boost_ring.position.z = lerpf(-1.85, -2.75, prog)
 			boost_ring_mat.albedo_color.a = (1.0 - prog) * (0.65 if _gl_compat else 0.9)
 	var fc: Color = FIRE_COLS[clampi(fire_lvl, 1, 3)]
+	var aero_tgt := maxf(draft_amt * 0.85, (0.65 + 0.12 * fire_lvl) if boost_on else (0.9 if trick_on else 0.0))
+	aero_amt = lerpf(aero_amt, aero_tgt, 1.0 - exp(-10.0 * dt))
+	if aero_mat:
+		var show_aero := aero_amt > 0.03
+		for tr_mi in aero_trails:
+			tr_mi.visible = show_aero
+		if show_aero:
+			var acol := fc.lightened(0.35) if boost_on else (Color(1.0, 0.86, 0.35) if trick_on else Color(0.68, 0.93, 1.0))
+			aero_mat.set_shader_parameter("col", acol)
+			aero_mat.set_shader_parameter("amt", aero_amt * (0.65 if _gl_compat else 1.0))
 	if nitro_mat:
 		var nc := fc if boost_on else Color(0.22, 0.92, 1.0)
 		nitro_mat.albedo_color = nc

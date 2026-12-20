@@ -35,6 +35,8 @@ var splat_r: ColorRect
 var splat_tw: Tween
 var item_name_l: Label
 var wumpa_icon: Control
+var _last_rank := 0
+var _rank_tw: Tween
 
 const FIRE_COLS := [Color.WHITE, Color(1.0, 0.29, 0.125), Color(1.0, 0.682, 0.165), Color(0.227, 0.847, 1.0)]
 const RANK_COLS := [Color(1.0, 0.812, 0.227), Color(0.886, 0.925, 0.98), Color(0.941, 0.565, 0.282)]
@@ -310,6 +312,13 @@ func _draw_gauge() -> void:
 				gauge.draw_circle(lp - Vector2(3 * u, 3 * u), 3.2 * u, Color(1, 1, 1, 0.75 * light_a))
 			else:
 				gauge.draw_circle(lp, 9.5 * u, Color(0.2, 0.22, 0.28, 0.85 * light_a))
+		if race.state == "count" and race.rev_charge > 0.02:
+			var rev_r := Rect2(lc + Vector2(-72 * u, 24 * u), Vector2(144 * u, 7 * u))
+			gauge.draw_rect(rev_r.grow(1.5 * u), Color(0.03, 0.06, 0.12, 0.82))
+			gauge.draw_rect(Rect2(rev_r.position + Vector2(rev_r.size.x * 0.65, 0), Vector2(rev_r.size.x * 0.31, rev_r.size.y)), Color(0.25, 0.88, 1.0, 0.38))
+			var rc := Color(0.32, 0.94, 1.0) if (race.rev_charge >= 0.65 and race.rev_charge <= 0.96) else (Color(1.0, 0.38, 0.22) if race.rev_charge > 0.96 else Color(1.0, 0.8, 0.22))
+			gauge.draw_rect(Rect2(rev_r.position, Vector2(rev_r.size.x * race.rev_charge, rev_r.size.y)), rc)
+			gauge.draw_rect(rev_r, Color(1, 1, 1, 0.65), false, 1.2 * u)
 	# angled CNK speedometer badge (5-point closed outline avoids per-frame array concatenation)
 	var kmh := int(abs(p.s) * 3.9)
 	var fc: Color = FIRE_COLS[clampi(p.fire_lvl, 0, 3)] if p.boost > 0.0 else Color.WHITE
@@ -319,10 +328,14 @@ func _draw_gauge() -> void:
 	var p2 := spd_c + Vector2(34 * u, 28 * u)
 	var p3 := spd_c + Vector2(-46 * u, 28 * u)
 	gauge.draw_colored_polygon(PackedVector2Array([p0, p1, p2, p3]), Color(0.03, 0.07, 0.14, 0.78))
-	gauge.draw_polyline(PackedVector2Array([p0, p1, p2, p3, p0]), fc if p.boost > 0.0 else Color(1.0, 0.82, 0.28, 0.65), 2.0 * u, true)
+	var draft_f := clampf(p.draft_t / 1.25, 0.0, 1.0)
+	var bdr_col := Color(0.38, 0.92, 1.0, 0.92) if draft_f > 0.12 else (fc if p.boost > 0.0 else Color(1.0, 0.82, 0.28, 0.65))
+	gauge.draw_polyline(PackedVector2Array([p0, p1, p2, p3, p0]), bdr_col, 2.0 * u, true)
 	var sp_frac := clampf(absf(p.s) / 42.0, 0.0, 1.0)
 	if sp_frac > 0.02:
 		gauge.draw_arc(spd_c + Vector2(-2 * u, 6 * u), 33 * u, PI * 0.88, PI * 0.88 + PI * 0.85 * sp_frac, 16, fc, 3.0 * u, true)
+	if draft_f > 0.08:
+		gauge.draw_arc(spd_c + Vector2(-2 * u, 6 * u), 37.5 * u, PI * 0.88, PI * 0.88 + PI * 0.85 * draft_f, 16, Color(0.4, 0.94, 1.0, 0.9), 2.6 * u, true)
 	_txt(gauge, spd_c + Vector2(0, 4 * u), "%d" % kmh, int(29 * u), fc)
 	_txt(gauge, spd_c + Vector2(0, 21 * u), "km/h", int(12 * u), Color(1, 1, 1, 0.85))
 	# CNK turbo reserve flame bar with tick divisions
@@ -499,6 +512,15 @@ func _draw_item() -> void:
 
 func refresh(dt := 0.016) -> void:
 	var p: Kart = race.player
+	if p.rank != _last_rank:
+		if _last_rank > 0 and p.rank < _last_rank and race.state == "race":
+			pos_l.pivot_offset = pos_l.size * 0.5
+			pos_l.scale = Vector2(1.34, 1.34)
+			if _rank_tw:
+				_rank_tw.kill()
+			_rank_tw = create_tween()
+			_rank_tw.tween_property(pos_l, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_last_rank = p.rank
 	pos_l.text = str(p.rank)
 	pos_l.label_settings.font_color = RANK_COLS[p.rank - 1] if p.rank >= 1 and p.rank <= 3 else Color.WHITE
 	lap_l.text = "TUR %d/%d" % [clamp(p.lap + 1, 1, race.laps), race.laps]
@@ -510,10 +532,12 @@ func refresh(dt := 0.016) -> void:
 	if p.roll > 0.0:
 		roll_i += 1
 	gauge_a = lerpf(gauge_a, 1.0 if p.dr != 0 else 0.0, 1.0 - exp(-16.0 * dt))
-	speed_amt = lerpf(speed_amt, (0.6 + 0.22 * p.fire_lvl) if p.boost > 0.0 else 0.0, 1.0 - exp(-7.5 * dt))
+	var draft_fx := clampf((p.draft_t - 0.15) / 1.1, 0.0, 1.0) * 0.42
+	var spd_tgt := maxf(draft_fx, (0.6 + 0.22 * p.fire_lvl) if p.boost > 0.0 else 0.0)
+	speed_amt = lerpf(speed_amt, spd_tgt, 1.0 - exp(-7.5 * dt))
 	item_name_l.text = "" if (p.item == "" or p.roll > 0.0) else (Race.ITEM_NAMES.get(p.item, "") + (" SUPER!" if p.fruit >= 10 else ""))
 	gauge.queue_redraw()
-	var st := Color(0.55, 0.92, 1.0) if p.fire_lvl >= 3 else (Color(1.0, 0.88, 0.55) if p.fire_lvl == 2 else Color(1.0, 0.97, 0.9))
+	var st := Color(0.55, 0.92, 1.0) if (p.fire_lvl >= 3 or (p.boost <= 0.0 and draft_fx > 0.05)) else (Color(1.0, 0.88, 0.55) if p.fire_lvl == 2 else Color(1.0, 0.97, 0.9))
 	speed_fx.material.set_shader_parameter("tint", st)
 	speed_fx.material.set_shader_parameter("amount", speed_amt)
 	speed_fx.visible = speed_amt > 0.02

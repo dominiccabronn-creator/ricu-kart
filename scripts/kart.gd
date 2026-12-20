@@ -88,6 +88,11 @@ var hurt := 0.0
 var lean := 0.0
 var no_hang := 0.0
 var ai_tap := 0.8
+var draft_t := 0.0
+var draft_cd := 0.0
+var trick_t := 0.0
+var trick_armed := false
+var drift_prev := false
 
 func setup(c: Dictionary, char_index: int, number: int, ghost := false) -> void:
 	ch = c
@@ -114,7 +119,9 @@ func place(tr: Track, i: int, lateral: float) -> void:
 	prog = lap * tr.N + idx
 
 func top_speed() -> float:
-	var t := BASE_TOP * float(ch["top"]) * skill
+	var t := BASE_TOP * float(ch["top"]) * skill * (1.0 + float(fruit) * 0.0055)
+	if draft_t > 0.22:
+		t *= 1.065
 	if slow > 0.0:
 		t *= 0.62
 	if not is_player:
@@ -177,8 +184,16 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 		var turn := float(ch["turn"])
 		var airk := 1.0 if grounded else 0.45
 		var drift_on: bool = c.get("drift", false)
+		var drift_tap: bool = drift_on and not drift_prev
+		drift_prev = drift_on
 		var tap: bool = c.get("turbo", false) and not turbo_prev
 		turbo_prev = c.get("turbo", false)
+		if not grounded and not trick_armed and no_hang <= 0.0 and air_t < 0.38 and vy > 3.0 and (drift_tap or tap):
+			trick_armed = true
+			trick_t = 0.46
+			cheer = 0.85
+			vy += 1.6
+			_event("trick_air")
 		if dr != 0:
 			# releasing and re-pressing DRIFT quickly also counts as a turbo tap (one-button play)
 			if not drift_on:
@@ -259,6 +274,10 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 		hurt -= dt
 	if no_hang > 0.0:
 		no_hang -= dt
+	if draft_cd > 0.0:
+		draft_cd -= dt
+	if trick_t > 0.0:
+		trick_t = maxf(0.0, trick_t - dt)
 
 func _slide_tap() -> void:
 	if backfire > 0.0 or meter < WIN_LO:
@@ -312,6 +331,9 @@ func lose_boost() -> void:
 	fire_lvl = 0
 	dr = 0
 	meter = 0.0
+	draft_t = 0.0
+	trick_armed = false
+	trick_t = 0.0
 
 func _track(dt: float, tr: Track) -> void:
 	var old := idx
@@ -397,11 +419,19 @@ func _vertical(dt: float, tr: Track) -> void:
 				if is_player:
 					Sfx.play("land", -4.0)
 					Game.vibrate(int(clampf(-vy * 2.0, 15.0, 45.0)))
-			if air_t > 0.5 and no_hang <= 0.0 and spin <= 0.0:
+			if trick_armed and spin <= 0.0:
+				trick_armed = false
+				trick_t = 0.0
+				var h_bonus := maxf(0.0, air_t - 0.5) * 0.65
+				give_boost(0.85 + h_bonus, 2)
+				add_reserve(0.55 + air_t * 0.25)
+				_event("trick")
+			elif air_t > 0.5 and no_hang <= 0.0 and spin <= 0.0:
 				# hang-time turbo: the longer the jump, the stronger the landing boost
 				give_boost(0.35 + (air_t - 0.5) * 0.9, 2 if air_t > 1.0 else 1)
 				add_reserve(air_t * 0.3)
 				_event("hang")
+			trick_armed = false
 			py = gy
 			grounded = true
 			vy = sl * s
@@ -418,13 +448,17 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 	rotation.x = lerp_angle(rotation.x, pitch, kp)
 	var b := model.body
 	var curve_lean := clampf(yaw_v * s * 0.0022, -0.09, 0.09)
-	b.rotation.z = lerpf(b.rotation.z, -dr * 0.11 - curve_lean - steer_vis * 0.04 * minf(1.0, absf(s) / 18.0), 1.0 - exp(-10.0 * dt))
+	if trick_t > 0.0:
+		var tp := 1.0 - clampf(trick_t / 0.46, 0.0, 1.0)
+		b.rotation.z = tp * TAU
+	else:
+		b.rotation.z = lerp_angle(b.rotation.z, -dr * 0.11 - curve_lean - steer_vis * 0.04 * minf(1.0, absf(s) / 18.0), 1.0 - exp(-10.0 * dt))
 	var sq := squash
 	b.scale = Vector3(1.0 + sq * 0.12, 1.0 - sq * 0.18, 1.0 + sq * 0.08)
 	# kerb rumble + subtle engine idle purr when stationary
 	var chat := on_kerb * clampf(absf(s) / 25.0, 0.0, 1.0)
 	b.position.y = (sin(t * 71.0) * 0.5 + sin(t * 43.0) * 0.5) * 0.03 * chat + (sin(t * 42.0) * 0.005 if grounded and absf(s) < 3.0 else 0.0)
-	b.rotation.x = sin(t * 57.0) * 0.012 * chat
+	b.rotation.x = sin(t * 57.0) * 0.012 * chat + (sin((1.0 - trick_t / 0.46) * PI) * 0.16 if trick_t > 0.0 else 0.0)
 	if model.blob:
 		# stays on the ground under a jumping kart, fading and shrinking with height
 		var gy := tr.height_at(idx, px, pz)
@@ -443,7 +477,7 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 	var fl := boost > 0.0
 	model.set_fire(fire_lvl, fl)
 	model.shield.visible = shield > 0.0 or invuln > 0.0
-	model.update_cnk_fx(dt, meter, dr, fl, fire_lvl, invuln > 0.0)
+	model.update_cnk_fx(dt, meter, dr, fl, fire_lvl, invuln > 0.0, clampf(draft_t / 1.25, 0.0, 1.0), trick_t > 0.0 or trick_armed)
 	_animate_driver(dt, t)
 	if not is_ghost and model.smoke:
 		# slide sparks: white while charging, yellow in the turbo window, red at "perfect"

@@ -46,7 +46,58 @@ func build(d: Dictionary) -> void:
 	_decor()
 	_setpieces()
 	_sector_landmarks()
+	_curve_signs()
 	_start_arch()
+
+func _curve_signs() -> void:
+	var placements := []
+	var last_i := -999
+	for i in range(18, N - 18, 3):
+		if i - last_i < 40:
+			continue
+		if f_tunnel[i] or f_gap[i] or f_bridge[i]:
+			continue
+		var dh := wrapf(heading_at((i + 14) % N) - heading_at((i - 10 + N) % N), -PI, PI)
+		if absf(dh) < 0.54:
+			continue
+		last_i = i
+		var out_side := -1.0 if dh > 0.0 else 1.0
+		var turn_dir := 1.0 if dh > 0.0 else -1.0
+		for k in 2:
+			var si := (i + k * 7) % N
+			if f_tunnel[si] or f_gap[si] or f_bridge[si]:
+				continue
+			placements.append([si, out_side, turn_dir])
+	if placements.is_empty():
+		return
+	var gl_c := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	var post_m := _mat("2a2e38", 0.45, 0.0, 0.65)
+	var board_m := _mat("161a22", 0.4, 0.0, 0.25)
+	var chev_m := _mat("ffcf2e", 0.25, 0.85 if gl_c else 1.75, 0.1)
+	var sign_mesh := merge([
+		[_cyl(0.08, 0.1, 2.35, 8), Transform3D(Basis.IDENTITY, Vector3(0, 1.15, 0)), 0],
+		[_box(1.55, 1.05, 0.1), Transform3D(Basis.IDENTITY, Vector3(0, 2.35, 0)), 1],
+		[_box(0.24, 0.62, 0.13), Transform3D(Basis.from_euler(Vector3(0, 0, 0.58)), Vector3(0.22, 2.54, 0)), 2],
+		[_box(0.24, 0.62, 0.13), Transform3D(Basis.from_euler(Vector3(0, 0, -0.58)), Vector3(0.22, 2.16, 0)), 2],
+		[_box(0.22, 0.56, 0.13), Transform3D(Basis.from_euler(Vector3(0, 0, 0.58)), Vector3(-0.34, 2.52, 0)), 2],
+		[_box(0.22, 0.56, 0.13), Transform3D(Basis.from_euler(Vector3(0, 0, -0.58)), Vector3(-0.34, 2.18, 0)), 2],
+	], [post_m, board_m, chev_m])
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = sign_mesh
+	mm.instance_count = placements.size()
+	for idx_p in placements.size():
+		var pl: Array = placements[idx_p]
+		var si: int = pl[0]
+		var out_side: float = pl[1]
+		var turn_dir: float = pl[2]
+		var p := pos_at(si, out_side * (half + 2.35), 0.0)
+		var yaw := heading_at(si) - out_side * 0.32
+		var b := Basis(Vector3.UP, yaw).scaled(Vector3(turn_dir, 1.0, 1.0))
+		mm.set_instance_transform(idx_p, Transform3D(b, p))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	add_child(mmi)
 
 func _sector_landmarks() -> void:
 	var biome: String = def["theme"]
@@ -283,6 +334,7 @@ uniform vec4 c2 : source_color;
 uniform vec4 c3 : source_color;
 uniform float rough = 0.85;
 uniform float paint = 0.55;
+uniform float wet_sheen = 0.0;
 uniform vec4 lamp_col : source_color = vec4(1.0, 0.84, 0.62, 1.0);
 uniform sampler2D ntex : repeat_enable, filter_linear_mipmap;
 uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -290,34 +342,40 @@ uniform sampler2D rnrm : hint_normal, repeat_enable, filter_linear_mipmap_anisot
 void fragment() {
 	vec2 tuv = vec2(UV.x * 2.0, UV.y * 1.25);
 	vec3 t = texture(rtex, tuv, -0.18).rgb;
-	t = clamp((t - 0.48) * 1.22 + 0.48, vec3(0.0), vec3(1.0));
+	t = clamp((t - 0.48) * 1.24 + 0.48, vec3(0.0), vec3(1.0));
 	float n = texture(ntex, vec2(UV.x * 1.5, UV.y * 0.35)).r;
 	float lum = dot(t, vec3(0.3, 0.59, 0.11));
 	vec3 painted = c1.rgb * (0.48 + lum * 1.12);
 	vec3 col = mix(t * mix(vec3(1.0), c1.rgb * 1.75, 0.52), painted, paint);
 	col *= 0.86 + n * 0.28;
 	col = mix(col, c3.rgb * (0.62 + lum), smoothstep(0.62, 0.86, n) * 0.35);
-	float worn = exp(-pow((UV.x - 0.5) * 2.6, 2.0));
-	col = mix(col, col * 1.14 + c3.rgb * 0.05, worn * paint);
+	float worn = exp(-pow((UV.x - 0.5) * 2.5, 2.0));
+	col = mix(col, col * 1.16 + c3.rgb * 0.06, worn * paint);
 	float wander = sin(UV.y * 0.67) * 0.043 + (n - 0.5) * 0.065;
 	float grooves = abs(abs(UV.x - 0.5 - wander) - 0.115);
 	float tread = (1.0 - smoothstep(0.016, 0.059, grooves)) * (0.25 + 0.75 * n);
 	col *= 1.0 - tread * 0.26;
 	float line = (smoothstep(0.028, 0.036, UV.x) * (1.0 - smoothstep(0.060, 0.068, UV.x)) + smoothstep(0.932, 0.940, UV.x) * (1.0 - smoothstep(0.964, 0.972, UV.x))) * paint;
-	col = mix(col, mix(c3.rgb * 1.3, vec3(0.98, 0.96, 0.88), 0.45), line * 0.65);
+	col = mix(col, mix(c3.rgb * 1.32, vec3(0.99, 0.97, 0.9), 0.5), line * 0.72);
+	float stud_u = min(abs(UV.x - 0.048), abs(UV.x - 0.952));
+	float stud_v = abs(fract(UV.y * 1.7) - 0.5);
+	float stud = (1.0 - smoothstep(0.005, 0.011, stud_u)) * (1.0 - smoothstep(0.025, 0.05, stud_v)) * paint;
+	col = mix(col, vec3(1.0, 0.9, 0.52), stud * 0.85);
 	float dash = (1.0 - smoothstep(0.008, 0.015, abs(UV.x - 0.5))) * step(0.45, fract(UV.y * 0.85)) * paint;
-	col = mix(col, mix(c3.rgb * 1.25, vec3(1.0, 0.92, 0.65), 0.4), dash * 0.32);
+	col = mix(col, mix(c3.rgb * 1.25, vec3(1.0, 0.92, 0.65), 0.4), dash * 0.34);
 	float e = smoothstep(0.0, 0.09, UV.x) * smoothstep(1.0, 0.91, UV.x);
 	col *= mix(0.58, 1.0, e);
+	float puddle = wet_sheen * smoothstep(0.52, 0.78, n) * (0.45 + 0.55 * worn);
+	col *= 1.0 - puddle * 0.14;
 	float tun = COLOR.r;
 	float pool = pow(0.5 + 0.5 * cos(UV.y * 6.28318 * 1.25), 5.0);
 	col *= mix(1.0, 0.6 + 0.9 * pool, tun);
-	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col;
+	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col + vec3(1.0, 0.82, 0.35) * stud * 0.35;
 	ALBEDO = col;
-	ROUGHNESS = clamp(rough - tread * 0.18, 0.18, 1.0);
-	SPECULAR = 0.52;
+	ROUGHNESS = clamp(rough - tread * 0.18 - worn * 0.09 - puddle * 0.42, 0.12, 1.0);
+	SPECULAR = clamp(0.54 + worn * 0.1 + puddle * 0.28, 0.0, 1.0);
 	NORMAL_MAP = texture(rnrm, tuv, -0.15).rgb;
-	NORMAL_MAP_DEPTH = 1.15;
+	NORMAL_MAP_DEPTH = mix(1.15, 0.65, puddle);
 }
 """
 
@@ -385,15 +443,17 @@ float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 
 void sky() {
 	vec3 d = EYEDIR;
 	float h = clamp(d.y, 0.0, 1.0);
-	vec3 col = mix(hor.rgb, top.rgb, pow(h, 0.52));
-	col += hor.rgb * 0.14 * exp(-h * 9.0);
-	if (d.y < 0.0) { col = mix(hor.rgb, hor.rgb * 0.78, clamp(-d.y * 4.0, 0.0, 1.0)); }
+	vec3 col = mix(hor.rgb, top.rgb, pow(h, 0.5));
+	col += hor.rgb * 0.16 * exp(-h * 8.5);
+	if (d.y < 0.0) { col = mix(hor.rgb, hor.rgb * 0.76, clamp(-d.y * 4.0, 0.0, 1.0)); }
 	float sd = max(dot(d, LIGHT0_DIRECTION), 0.0);
-	col += sun_col.rgb * (pow(sd, 950.0) * 11.0 + pow(sd, 28.0) * 0.42 + pow(sd, 7.0) * 0.22 + pow(sd, 2.5) * 0.07);
+	// Mie golden horizon scattering + crisp sun disc & corona
+	col += sun_col.rgb * (pow(sd, 950.0) * 11.0 + pow(sd, 32.0) * 0.48 + pow(sd, 7.0) * 0.24 + pow(sd, 3.0) * exp(-h * 5.2) * 0.22);
 	if (stars > 0.0 && d.y > 0.0) {
-		vec3 cell = floor(d * 260.0);
+		vec3 cell = floor(d * 270.0);
 		float h1 = hash3(cell);
-		col += vec3(0.9, 0.95, 1.0) * step(0.9975, h1) * stars * smoothstep(0.02, 0.3, d.y) * (0.6 + 0.4 * sin(TIME * 2.0 + h1 * 60.0));
+		vec3 scol = mix(vec3(0.78, 0.9, 1.0), vec3(1.0, 0.93, 0.78), fract(h1 * 31.7));
+		col += scol * step(0.9972, h1) * stars * smoothstep(0.03, 0.28, d.y) * (0.62 + 0.38 * sin(TIME * 2.2 + h1 * 60.0));
 	}
 	if (aurora > 0.0 && d.y > 0.0) {
 		vec2 au = d.xz / (d.y + 0.35);
@@ -408,17 +468,28 @@ void sky() {
 			glow += band * (0.35 + smoothstep(0.35, 0.8, rays)) * (1.0 - fk * 0.4);
 		}
 		vec3 ac = mix(vec3(0.15, 1.0, 0.55), vec3(0.55, 0.3, 1.0), smoothstep(0.15, 0.45, d.y));
-		col += ac * glow * hgt * side * aurora * 0.75;
+		col += ac * glow * hgt * side * aurora * 0.8;
 	}
 	if (d.y > 0.01) {
-		vec2 uv = d.xz / (d.y + 0.08) * 0.12 + vec2(TIME * 0.002, TIME * 0.001);
+		vec2 uv = d.xz / (d.y + 0.08) * 0.12 + vec2(TIME * 0.0022, TIME * 0.0011);
 		float n1 = texture(cloud_noise, uv).r;
 		float n2 = texture(cloud_noise, uv * 2.7 + 0.3).r;
 		float n = n1 * 0.64 + n2 * 0.36;
-		float c = smoothstep(1.0 - cloud_amount, 1.0 - cloud_amount + 0.2, n) * smoothstep(0.01, 0.22, d.y);
-		float puff_lit = smoothstep(0.38, 0.88, n + 0.12 * n2);
-		vec3 cc = cloud_col.rgb * mix(0.72, 1.14, puff_lit) + sun_col.rgb * (pow(sd, 5.0) * 0.45 + puff_lit * 0.08);
-		col = mix(col, cc, c * 0.93);
+		float c = smoothstep(1.0 - cloud_amount, 1.0 - cloud_amount + 0.2, n) * smoothstep(0.015, 0.22, d.y);
+		float puff_lit = smoothstep(0.36, 0.88, n + 0.14 * n2);
+		float rim_lit = smoothstep(0.0, 0.14, n - (1.0 - cloud_amount)) * (1.0 - smoothstep(0.14, 0.3, n - (1.0 - cloud_amount)));
+		vec3 cc = cloud_col.rgb * mix(0.68, 1.16, puff_lit) + sun_col.rgb * (pow(sd, 4.5) * 0.5 + rim_lit * pow(sd, 2.0) * 0.22 + puff_lit * 0.08);
+		col = mix(col, cc, c * 0.94);
+	}
+	// subtle distant mountain-ridge silhouette in atmospheric perspective
+	if (d.y > -0.02 && d.y < 0.13) {
+		float az = atan(d.z, d.x) / 6.28318 + 0.5;
+		float r1 = texture(cloud_noise, vec2(az * 3.0, 0.17)).r;
+		float r2 = texture(cloud_noise, vec2(az * 8.0, 0.63)).r;
+		float ridge = (0.022 + r1 * 0.055 + abs(r2 - 0.5) * 0.042);
+		float m_mask = smoothstep(ridge + 0.006, ridge - 0.004, d.y) * smoothstep(-0.02, 0.005, d.y);
+		vec3 m_col = mix(top.rgb * 0.58, hor.rgb * 0.86, 0.72) + sun_col.rgb * pow(sd, 4.0) * 0.12;
+		col = mix(col, m_col, m_mask * 0.58);
 	}
 	COLOR = col;
 }
@@ -588,9 +659,10 @@ void fragment() {
 """
 
 func _road() -> void:
+	var sheen := 0.85 if def["theme"] in ["ice", "aurora"] else (0.52 if def["theme"] in ["cave", "swamp", "city", "port"] else (0.28 if def["theme"] in ["beach", "sunset", "lab"] else 0.0))
 	var road_mat := _shader_mat(ROAD_SHADER, {
 		"c1": _col(theme["road"][0]), "c2": _col(theme["road"][1]), "c3": _col(theme["road"][2]),
-		"rough": 0.45 if def["theme"] == "ice" else 0.85,
+		"rough": 0.42 if def["theme"] in ["ice", "aurora"] else 0.84, "wet_sheen": sheen,
 		"ntex": _noise_tex(0.02), "rtex": _ptex(theme["road_tex"], "diff"), "rnrm": _ptex(theme["road_tex"], "nor")})
 	var solid := func(i: int) -> bool: return f_gap[i] == 0 and f_gap[(i + 1) % N] == 0
 	var ground_road := func(i: int) -> bool: return solid.call(i) and f_bridge[i] == 0
@@ -1189,6 +1261,13 @@ func _environment() -> void:
 	sun.shadow_normal_bias = 1.25
 	sun.shadow_blur = 1.15
 	add_child(sun)
+	var fill := DirectionalLight3D.new()
+	fill.light_color = _col(theme["sky_hor"]).lerp(Color.WHITE, 0.45)
+	fill.light_energy = float(theme["sun_e"]) * 0.24
+	fill.rotation_degrees = Vector3(-28.0, float(sr[1]) + 155.0, 0.0)
+	fill.shadow_enabled = false
+	fill.light_specular = 0.25
+	add_child(fill)
 
 # ---------------------------------------------------------------- decor
 func _mat(c: String, rough := 0.85, emis := 0.0, metal := 0.0) -> StandardMaterial3D:
