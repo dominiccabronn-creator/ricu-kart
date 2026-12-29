@@ -51,6 +51,7 @@ func build(d: Dictionary) -> void:
 
 func _curve_signs() -> void:
 	var placements := []
+	var tire_tfs := []
 	var last_i := -999
 	for i in range(18, N - 18, 3):
 		if i - last_i < 40:
@@ -68,12 +69,18 @@ func _curve_signs() -> void:
 			if f_tunnel[si] or f_gap[si] or f_bridge[si]:
 				continue
 			placements.append([si, out_side, turn_dir])
+		for tk in 4:
+			var ti := (i - 3 + tk * 4 + N) % N
+			if f_tunnel[ti] or f_gap[ti] or f_bridge[ti]:
+				continue
+			var tp := pos_at(ti, out_side * (half + 1.88), 0.0)
+			tire_tfs.append(Transform3D(Basis(Vector3.UP, heading_at(ti)), tp))
 	if placements.is_empty():
 		return
 	var gl_c := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	var post_m := _mat("2a2e38", 0.45, 0.0, 0.65)
 	var board_m := _mat("161a22", 0.4, 0.0, 0.25)
-	var chev_m := _mat("ffcf2e", 0.25, 0.85 if gl_c else 1.75, 0.1)
+	var chev_m := _mat("ffcf2e", 0.25, 0.95 if gl_c else 1.85, 0.1)
 	var sign_mesh := merge([
 		[_cyl(0.08, 0.1, 2.35, 8), Transform3D(Basis.IDENTITY, Vector3(0, 1.15, 0)), 0],
 		[_box(1.55, 1.05, 0.1), Transform3D(Basis.IDENTITY, Vector3(0, 2.35, 0)), 1],
@@ -98,6 +105,29 @@ func _curve_signs() -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	add_child(mmi)
+	if not tire_tfs.is_empty():
+		var tr_red := _mat("e53224", 0.62)
+		var tr_wht := _mat("f7f8fa", 0.58)
+		var tire_tor := TorusMesh.new()
+		tire_tor.inner_radius = 0.24
+		tire_tor.outer_radius = 0.52
+		tire_tor.rings = 14
+		tire_tor.ring_segments = 8
+		var stack_mesh := merge([
+			[tire_tor, Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.25, 1.0)), Vector3(0, 0.22, 0)), 0],
+			[tire_tor, Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.25, 1.0)), Vector3(0, 0.58, 0)), 1],
+			[tire_tor, Transform3D(Basis.IDENTITY.scaled(Vector3(0.96, 1.25, 0.96)), Vector3(0, 0.94, 0)), 0],
+		], [tr_red, tr_wht])
+		var tmm := MultiMesh.new()
+		tmm.transform_format = MultiMesh.TRANSFORM_3D
+		tmm.mesh = stack_mesh
+		tmm.instance_count = tire_tfs.size()
+		for ti_idx in tire_tfs.size():
+			var txf: Transform3D = tire_tfs[ti_idx]
+			tmm.set_instance_transform(ti_idx, txf)
+		var tmmi := MultiMeshInstance3D.new()
+		tmmi.multimesh = tmm
+		add_child(tmmi)
 
 func _sector_landmarks() -> void:
 	var biome: String = def["theme"]
@@ -116,6 +146,9 @@ func _sector_landmarks() -> void:
 			frame.position = Vector3(px[i] + nx[i] * side * (half + 3.4), py[i], pz[i] + nz[i] * side * (half + 3.4))
 			frame.rotation.y = heading_at(i)
 			add_child(frame)
+			var cdisc := VisualFx.make_contact_disc(3.2, 3.2)
+			cdisc.position = Vector3(0, 0.05, 0)
+			frame.add_child(cdisc)
 			if biome in ["volcano", "ice", "cave"]:
 				for shard in 3:
 					var height := 4.8 - shard * 0.9
@@ -332,7 +365,7 @@ shader_type spatial;
 uniform vec4 c1 : source_color;
 uniform vec4 c2 : source_color;
 uniform vec4 c3 : source_color;
-uniform float rough = 0.85;
+uniform float rough = 0.86;
 uniform float paint = 0.55;
 uniform float wet_sheen = 0.0;
 uniform vec4 lamp_col : source_color = vec4(1.0, 0.84, 0.62, 1.0);
@@ -354,9 +387,11 @@ void fragment() {
 	float wander = sin(UV.y * 0.67) * 0.043 + (n - 0.5) * 0.065;
 	float grooves = abs(abs(UV.x - 0.5 - wander) - 0.115);
 	float tread = (1.0 - smoothstep(0.016, 0.059, grooves)) * (0.25 + 0.75 * n);
-	col *= 1.0 - tread * 0.26;
+	// Rubbered-in braking and apex wear darkens sharp corners slightly so apexes read early
+	float apex_wear = smoothstep(0.10, 0.75, COLOR.g);
+	col *= 1.0 - tread * (0.26 + apex_wear * 0.12) - apex_wear * worn * 0.08;
 	float line = (smoothstep(0.028, 0.036, UV.x) * (1.0 - smoothstep(0.060, 0.068, UV.x)) + smoothstep(0.932, 0.940, UV.x) * (1.0 - smoothstep(0.964, 0.972, UV.x))) * paint;
-	col = mix(col, mix(c3.rgb * 1.32, vec3(0.99, 0.97, 0.9), 0.5), line * 0.72);
+	col = mix(col, mix(c3.rgb * 1.32, vec3(0.99, 0.97, 0.9), 0.52), line * 0.74);
 	float stud_u = min(abs(UV.x - 0.048), abs(UV.x - 0.952));
 	float stud_v = abs(fract(UV.y * 1.7) - 0.5);
 	float stud = (1.0 - smoothstep(0.005, 0.011, stud_u)) * (1.0 - smoothstep(0.025, 0.05, stud_v)) * paint;
@@ -370,10 +405,10 @@ void fragment() {
 	float tun = COLOR.r;
 	float pool = pow(0.5 + 0.5 * cos(UV.y * 6.28318 * 1.25), 5.0);
 	col *= mix(1.0, 0.6 + 0.9 * pool, tun);
-	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col + vec3(1.0, 0.82, 0.35) * stud * 0.35;
+	EMISSION = lamp_col.rgb * (0.12 + pool) * tun * 0.9 * col + vec3(1.0, 0.82, 0.35) * stud * (0.35 + apex_wear * 0.25);
 	ALBEDO = col;
-	ROUGHNESS = clamp(rough - tread * 0.18 - worn * 0.09 - puddle * 0.42, 0.12, 1.0);
-	SPECULAR = clamp(0.54 + worn * 0.1 + puddle * 0.28, 0.0, 1.0);
+	ROUGHNESS = clamp(rough - tread * 0.14 - worn * 0.07 - puddle * 0.42, 0.14, 1.0);
+	SPECULAR = clamp(0.44 + worn * 0.12 + puddle * 0.28, 0.0, 1.0);
 	NORMAL_MAP = texture(rnrm, tuv, -0.15).rgb;
 	NORMAL_MAP_DEPTH = mix(1.15, 0.65, puddle);
 }
@@ -443,12 +478,12 @@ float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 
 void sky() {
 	vec3 d = EYEDIR;
 	float h = clamp(d.y, 0.0, 1.0);
-	vec3 col = mix(hor.rgb, top.rgb, pow(h, 0.5));
-	col += hor.rgb * 0.16 * exp(-h * 8.5);
+	vec3 col = mix(hor.rgb, top.rgb, pow(h, 0.48));
+	col += hor.rgb * 0.18 * exp(-h * 8.0);
 	if (d.y < 0.0) { col = mix(hor.rgb, hor.rgb * 0.76, clamp(-d.y * 4.0, 0.0, 1.0)); }
 	float sd = max(dot(d, LIGHT0_DIRECTION), 0.0);
 	// Mie golden horizon scattering + crisp sun disc & corona
-	col += sun_col.rgb * (pow(sd, 950.0) * 11.0 + pow(sd, 32.0) * 0.48 + pow(sd, 7.0) * 0.24 + pow(sd, 3.0) * exp(-h * 5.2) * 0.22);
+	col += sun_col.rgb * (pow(sd, 950.0) * 11.0 + pow(sd, 32.0) * 0.48 + pow(sd, 7.0) * 0.24 + pow(sd, 3.0) * exp(-h * 5.2) * 0.24);
 	if (stars > 0.0 && d.y > 0.0) {
 		vec3 cell = floor(d * 270.0);
 		float h1 = hash3(cell);
@@ -471,25 +506,31 @@ void sky() {
 		col += ac * glow * hgt * side * aurora * 0.8;
 	}
 	if (d.y > 0.01) {
-		vec2 uv = d.xz / (d.y + 0.08) * 0.12 + vec2(TIME * 0.0022, TIME * 0.0011);
+		vec2 uv = d.xz / (d.y + 0.08) * 0.12 + vec2(TIME * 0.0024, TIME * 0.0012);
 		float n1 = texture(cloud_noise, uv).r;
-		float n2 = texture(cloud_noise, uv * 2.7 + 0.3).r;
+		float n2 = texture(cloud_noise, uv * 2.7 + vec2(0.3 - TIME * 0.0015, 0.3)).r;
 		float n = n1 * 0.64 + n2 * 0.36;
 		float c = smoothstep(1.0 - cloud_amount, 1.0 - cloud_amount + 0.2, n) * smoothstep(0.015, 0.22, d.y);
 		float puff_lit = smoothstep(0.36, 0.88, n + 0.14 * n2);
 		float rim_lit = smoothstep(0.0, 0.14, n - (1.0 - cloud_amount)) * (1.0 - smoothstep(0.14, 0.3, n - (1.0 - cloud_amount)));
-		vec3 cc = cloud_col.rgb * mix(0.68, 1.16, puff_lit) + sun_col.rgb * (pow(sd, 4.5) * 0.5 + rim_lit * pow(sd, 2.0) * 0.22 + puff_lit * 0.08);
+		vec3 cc = cloud_col.rgb * mix(0.68, 1.16, puff_lit) + sun_col.rgb * (pow(sd, 4.5) * 0.5 + rim_lit * pow(sd, 2.0) * 0.24 + puff_lit * 0.08);
 		col = mix(col, cc, c * 0.94);
 	}
-	// subtle distant mountain-ridge silhouette in atmospheric perspective
-	if (d.y > -0.02 && d.y < 0.13) {
+	// two-layer distant mountain silhouettes in atmospheric horizon haze
+	if (d.y > -0.02 && d.y < 0.16) {
 		float az = atan(d.z, d.x) / 6.28318 + 0.5;
-		float r1 = texture(cloud_noise, vec2(az * 3.0, 0.17)).r;
-		float r2 = texture(cloud_noise, vec2(az * 8.0, 0.63)).r;
-		float ridge = (0.022 + r1 * 0.055 + abs(r2 - 0.5) * 0.042);
-		float m_mask = smoothstep(ridge + 0.006, ridge - 0.004, d.y) * smoothstep(-0.02, 0.005, d.y);
-		vec3 m_col = mix(top.rgb * 0.58, hor.rgb * 0.86, 0.72) + sun_col.rgb * pow(sd, 4.0) * 0.12;
-		col = mix(col, m_col, m_mask * 0.58);
+		float f1 = texture(cloud_noise, vec2(az * 2.2 + 0.41, 0.29)).r;
+		float f2 = texture(cloud_noise, vec2(az * 6.5 + 0.13, 0.77)).r;
+		float far_ridge = 0.045 + f1 * 0.068 + abs(f2 - 0.5) * 0.046;
+		float far_mask = smoothstep(far_ridge + 0.008, far_ridge - 0.004, d.y) * smoothstep(-0.02, 0.008, d.y);
+		vec3 far_col = mix(top.rgb * 0.68, hor.rgb * 0.94, 0.80) + sun_col.rgb * pow(sd, 3.5) * 0.10;
+		col = mix(col, far_col, far_mask * 0.42);
+		float r1 = texture(cloud_noise, vec2(az * 3.1, 0.17)).r;
+		float r2 = texture(cloud_noise, vec2(az * 8.2, 0.63)).r;
+		float ridge = 0.020 + r1 * 0.052 + abs(r2 - 0.5) * 0.040;
+		float m_mask = smoothstep(ridge + 0.005, ridge - 0.004, d.y) * smoothstep(-0.02, 0.005, d.y);
+		vec3 m_col = mix(top.rgb * 0.54, hor.rgb * 0.82, 0.68) + sun_col.rgb * pow(sd, 4.0) * 0.14;
+		col = mix(col, m_col, m_mask * 0.62);
 	}
 	COLOR = col;
 }
@@ -637,24 +678,27 @@ void fragment() {
 const PAD_SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_disabled;
-uniform vec4 a : source_color = vec4(0.08, 0.88, 0.32, 1.0);
-uniform vec4 b : source_color = vec4(0.75, 1.0, 0.22, 1.0);
+uniform vec4 a : source_color = vec4(0.06, 0.86, 0.34, 1.0);
+uniform vec4 b : source_color = vec4(0.80, 1.0, 0.20, 1.0);
 uniform float gain = 1.45;
 void fragment() {
-	float v = UV.y * 3.5 + TIME * 3.2;
+	float v = UV.y * 3.8 + TIME * 3.4;
 	float fy = fract(v);
-	float d = abs(UV.x - 0.5) * 1.45;
-	float chev = step(d, fy - 0.12) * step(fy, d + 0.46);
-	float lead = step(d, fy - 0.12) * step(fy, d + 0.22);
-	float pulse = 0.9 + 0.1 * sin(TIME * 8.0 + UV.y * 6.0);
-	vec3 pad_col = mix(a.rgb, b.rgb, chev);
-	pad_col = mix(pad_col, vec3(0.96, 1.0, 0.86), lead * 0.85) * pulse * gain;
-	float rail = 1.0 - step(0.09, UV.x) * step(UV.x, 0.91);
+	float d = abs(UV.x - 0.5) * 1.48;
+	float chev = step(d, fy - 0.10) * step(fy, d + 0.48);
+	float lead = step(d, fy - 0.10) * step(fy, d + 0.21);
+	float core_glow = exp(-abs(UV.x - 0.5) * 3.2) * 0.18;
+	float pulse = 0.9 + 0.1 * sin(TIME * 8.5 + UV.y * 6.0);
+	vec3 pad_col = mix(a.rgb * (0.78 + core_glow), b.rgb, chev);
+	pad_col = mix(pad_col, vec3(0.98, 1.0, 0.90), lead * 0.88) * pulse * gain;
+	float rail = 1.0 - step(0.095, UV.x) * step(UV.x, 0.905);
 	float end_cap = 1.0 - step(0.03, UV.y) * step(UV.y, 0.97);
 	float warn = mod(floor(UV.y * 12.0), 2.0) * step(0.025, UV.x) * step(UV.x, 0.975);
-	vec3 rail_col = mix(vec3(0.12, 0.14, 0.18), vec3(0.95, 0.78, 0.15), warn * rail);
+	float led = (1.0 - smoothstep(0.012, 0.028, abs(abs(UV.x - 0.5) - 0.445))) * smoothstep(0.35, 0.8, fract(UV.y * 8.0 + TIME * 4.0));
+	vec3 rail_col = mix(vec3(0.10, 0.12, 0.16), vec3(1.0, 0.82, 0.16), warn * rail);
+	rail_col += vec3(0.45, 1.0, 0.65) * led * gain * 0.85;
 	ALBEDO = mix(pad_col, rail_col, max(rail, end_cap));
-	ALPHA = 0.96;
+	ALPHA = 0.97;
 }
 """
 
@@ -662,7 +706,7 @@ func _road() -> void:
 	var sheen := 0.85 if def["theme"] in ["ice", "aurora"] else (0.52 if def["theme"] in ["cave", "swamp", "city", "port"] else (0.28 if def["theme"] in ["beach", "sunset", "lab"] else 0.0))
 	var road_mat := _shader_mat(ROAD_SHADER, {
 		"c1": _col(theme["road"][0]), "c2": _col(theme["road"][1]), "c3": _col(theme["road"][2]),
-		"rough": 0.42 if def["theme"] in ["ice", "aurora"] else 0.84, "wet_sheen": sheen,
+		"rough": 0.42 if def["theme"] in ["ice", "aurora"] else 0.86, "wet_sheen": sheen,
 		"ntex": _noise_tex(0.02), "rtex": _ptex(theme["road_tex"], "diff"), "rnrm": _ptex(theme["road_tex"], "nor")})
 	var solid := func(i: int) -> bool: return f_gap[i] == 0 and f_gap[(i + 1) % N] == 0
 	var ground_road := func(i: int) -> bool: return solid.call(i) and f_bridge[i] == 0
@@ -684,10 +728,12 @@ func _road() -> void:
 		_add_mesh(_ribbon(-half - 1.3, half + 1.3, -0.7, 10.0, false, this_style), under, true)
 		for s in [-1.0, 1.0]:
 			_add_mesh(_skirt(s * (half + 1.3), -0.7, this_style, true), under, true)
-	# stone kerbs (or painted stripes in the city) and themed borders
+	# stone kerbs on straights, transitioning smoothly to high-contrast painted apex stripes through sharp turns
 	var bd: Dictionary = BORDERS.get(def["theme"], BORDERS["beach"])
 	var kc: Array = bd["curb"]
+	var apex_hex: String = {"ice": "1f88f2", "aurora": "1fb8ff", "candy": "ff3d8b", "lab": "2ee850", "city": "ff9e18", "cave": "22c8ff", "castle": "9b4dff"}.get(def["theme"], "e62e20")
 	var km := _shader_mat(KERB_SHADER, {"k1": _col(kc[0]), "k2": _col(kc[1]), "grout": 0.0 if bd["kind"] == "barrier" else 1.0,
+		"apex_c1": _col(apex_hex), "apex_c2": Color(0.98, 0.98, 0.99, 1.0),
 		"glow": _col(bd.get("glow", "000000")), "rtex": _ptex(theme["rock_tex"], "diff")})
 	var kerb_keep := func(i: int) -> bool: return ground_road.call(i)
 	for s in [-1.0, 1.0]:
@@ -737,6 +783,8 @@ const KERB_SHADER := """
 shader_type spatial;
 uniform vec4 k1 : source_color;
 uniform vec4 k2 : source_color;
+uniform vec4 apex_c1 : source_color = vec4(0.90, 0.18, 0.12, 1.0);
+uniform vec4 apex_c2 : source_color = vec4(0.98, 0.98, 0.99, 1.0);
 uniform vec4 glow : source_color;
 uniform float grout = 1.0;
 uniform sampler2D rtex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -746,18 +794,23 @@ void fragment() {
 	float id = floor(u);
 	float f = fract(u);
 	float r = h1(id);
-	vec3 base = mix(k1.rgb, k2.rgb, grout > 0.5 ? step(0.5, r) * 0.65 + r * 0.3 : mod(id, 2.0));
+	float alt = mod(id, 2.0);
+	float apex = smoothstep(0.10, 0.68, COLOR.g);
+	vec3 straight_base = mix(k1.rgb, k2.rgb, grout > 0.5 ? step(0.5, r) * 0.65 + r * 0.3 : alt);
+	vec3 apex_paint = mix(apex_c1.rgb, apex_c2.rgb, alt);
+	vec3 base = mix(straight_base, apex_paint, apex * (0.45 + 0.50 * grout));
 	vec3 t = texture(rtex, vec2(UV.x * 0.7, UV.y * 0.6), -0.1).rgb;
 	float tl = dot(t, vec3(0.3, 0.59, 0.11));
-	vec3 col = base * mix(1.04, 0.62 + tl * 0.85, grout);
+	float eff_grout = grout * (1.0 - apex * 0.55);
+	vec3 col = base * mix(1.04, 0.64 + tl * 0.82, eff_grout);
 	float edge = min(min(f, 1.0 - f) * 6.0, min(UV.x, 1.0 - UV.x) * 9.0);
 	float bev = smoothstep(0.0, 0.34, edge);
-	col *= mix(0.92 + 0.14 * bev, mix(0.32, 1.04, bev) * (0.95 + 0.1 * (1.0 - UV.x)), grout);
+	col *= mix(0.93 + 0.13 * bev, mix(0.34, 1.04, bev) * (0.95 + 0.1 * (1.0 - UV.x)), eff_grout);
 	ALBEDO = col;
-	ROUGHNESS = mix(0.45, 0.86, grout);
-	SPECULAR = 0.55;
+	ROUGHNESS = mix(0.42, 0.88, eff_grout);
+	SPECULAR = mix(0.62, 0.48, eff_grout);
 	EMISSION = glow.rgb * (1.0 - bev) * grout * 2.0 * (0.7 + 0.3 * sin(TIME * 2.0 + id));
-	NORMAL_MAP = vec3(0.5 + (UV.x < 0.5 ? -0.28 : 0.28) * (1.0 - bev) * grout, 0.5, 1.0);
+	NORMAL_MAP = vec3(0.5 + (UV.x < 0.5 ? -0.28 : 0.28) * (1.0 - bev) * eff_grout, 0.5, 1.0);
 }
 """
 
@@ -957,10 +1010,15 @@ func _tri(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, out: Vector3) 
 		st.add_vertex(p2)
 		st.add_vertex(p1)
 
+func _curv01(i: int) -> float:
+	var dh := absf(wrapf(heading_at((i + 11) % N) - heading_at((i - 11 + N) % N), -PI, PI))
+	return clampf((dh - 0.19) / 0.36, 0.0, 1.0)
+
 func _ribbon(a: float, b: float, dy: float, vs: float, flip := false, keep := Callable(), tunnel_col := false) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var any := false
+	var street := 1.0 if theme.get("neon", false) else 0.0
 	for i in N:
 		if keep.is_valid() and not keep.call(i):
 			continue
@@ -972,16 +1030,16 @@ func _ribbon(a: float, b: float, dy: float, vs: float, flip := false, keep := Ca
 		var B := Vector3(px[i] + nx[i] * b, py[i] + dy, pz[i] + nz[i] * b)
 		var C := Vector3(px[j] + nx[j] * a, py[j] + dy, pz[j] + nz[j] * a)
 		var D := Vector3(px[j] + nx[j] * b, py[j] + dy, pz[j] + nz[j] * b)
-		var street := 1.0 if theme.get("neon", false) else 0.0
-		var ci := Color(max(float(f_tunnel[i]), street), 0, 0)
-		var cj := Color(max(float(f_tunnel[j]), street), 0, 0)
+		var ti_r := maxf(float(f_tunnel[i]), street) if tunnel_col else 0.0
+		var tj_r := maxf(float(f_tunnel[j]), street) if tunnel_col else 0.0
+		var ci := Color(ti_r, _curv01(i), 0.0)
+		var cj := Color(tj_r, _curv01(j), 0.0)
 		var tri := [[A, Vector2(0.0, v0), ci], [C, Vector2(0.0, v1), cj], [B, Vector2(1.0, v0), ci], [B, Vector2(1.0, v0), ci], [C, Vector2(0.0, v1), cj], [D, Vector2(1.0, v1), cj]]
 		var up_ok := (B - A).cross(C - A).y > 0.0
 		if not up_ok:
 			tri = [tri[0], tri[2], tri[1], tri[3], tri[5], tri[4]]
 		for t in tri:
-			if tunnel_col:
-				st.set_color(t[2])
+			st.set_color(t[2])
 			st.set_uv(t[1])
 			st.add_vertex(t[0])
 	if not any:
@@ -1203,31 +1261,33 @@ func _environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.78
-	env.ambient_light_energy = theme["amb"] * 1.85
+	env.ambient_light_sky_contribution = 0.80
+	env.ambient_light_energy = float(theme["amb"]) * 1.82
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.14 * float(theme.get("exposure", 1.0))
-	env.tonemap_white = 5.0
+	env.tonemap_exposure = 1.15 * float(theme.get("exposure", 1.0))
+	env.tonemap_white = 5.4
 	env.glow_enabled = true
-	env.glow_intensity = 0.9
-	env.glow_strength = 1.05
-	env.glow_bloom = 0.1
-	env.glow_hdr_threshold = 1.0
+	env.glow_intensity = 0.82
+	env.glow_strength = 1.02
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.14
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
-		# the OpenGL fallback works in low dynamic range: keep glow for real highlights only
-		env.glow_intensity = 0.45
+		# OpenGL ES 3 runs in LDR: restrict bloom strictly to bright emissives
+		env.glow_intensity = 0.42
 		env.glow_bloom = 0.0
-		env.glow_hdr_threshold = 1.4
+		env.glow_hdr_threshold = 1.45
 	env.fog_enabled = true
 	env.fog_light_color = _col(theme["fog"])
-	env.fog_density = theme.get("fog_d", 0.0011) * 0.62
-	env.fog_aerial_perspective = 0.28
-	env.fog_sky_affect = 0.08
+	env.fog_density = float(theme.get("fog_d", 0.0011)) * 0.64
+	env.fog_aerial_perspective = 0.34
+	env.fog_sky_affect = 0.07
+	env.fog_height = -1.5
+	env.fog_height_density = 0.016
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.38
-	env.adjustment_contrast = 1.13
+	env.adjustment_saturation = 1.36
+	env.adjustment_contrast = 1.14
 	if RenderingServer.get_current_rendering_method() == "forward_plus" and int(Game.setting("quality")) >= 3:
 		env.ssao_enabled = true
 		env.ssao_radius = 1.6
@@ -1245,13 +1305,13 @@ func _environment() -> void:
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.light_color = _col(theme["sun"])
-	sun.light_energy = theme["sun_e"] * 1.16
+	sun.light_energy = float(theme["sun_e"]) * 1.18
 	var sr: Array = theme.get("sun_rot", [-52, -35])
 	sun.rotation_degrees = Vector3(sr[0], sr[1], 0)
 	sun.shadow_enabled = true
 	var q := int(Game.setting("quality"))
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q >= 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = [60.0, 85.0, 110.0, 140.0][clampi(q, 0, 3)]
+	sun.directional_shadow_max_distance = [60.0, 85.0, 115.0, 145.0][clampi(q, 0, 3)]
 	sun.directional_shadow_split_1 = 0.07
 	sun.directional_shadow_split_2 = 0.21
 	sun.directional_shadow_split_3 = 0.48
@@ -1261,12 +1321,13 @@ func _environment() -> void:
 	sun.shadow_normal_bias = 1.25
 	sun.shadow_blur = 1.15
 	add_child(sun)
+	# Cool sky-tinted fill light from opposite azimuth separates karts & props from shadows without extra shadow maps
 	var fill := DirectionalLight3D.new()
-	fill.light_color = _col(theme["sky_hor"]).lerp(Color.WHITE, 0.45)
-	fill.light_energy = float(theme["sun_e"]) * 0.24
-	fill.rotation_degrees = Vector3(-28.0, float(sr[1]) + 155.0, 0.0)
+	fill.light_color = _col(theme["sky_top"]).lerp(_col(theme["sky_hor"]), 0.45).lerp(Color(0.74, 0.88, 1.0), 0.35)
+	fill.light_energy = float(theme["sun_e"]) * 0.27
+	fill.rotation_degrees = Vector3(-26.0, float(sr[1]) + 155.0, 0.0)
 	fill.shadow_enabled = false
-	fill.light_specular = 0.25
+	fill.light_specular = 0.22
 	add_child(fill)
 
 # ---------------------------------------------------------------- decor

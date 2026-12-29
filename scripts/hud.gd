@@ -37,23 +37,30 @@ var item_name_l: Label
 var wumpa_icon: Control
 var _last_rank := 0
 var _rank_tw: Tween
+var _last_lap := -99
+var _lap_tw: Tween
+var map_pad_pts := PackedVector2Array()
 
 const FIRE_COLS := [Color.WHITE, Color(1.0, 0.29, 0.125), Color(1.0, 0.682, 0.165), Color(0.227, 0.847, 1.0)]
 const RANK_COLS := [Color(1.0, 0.812, 0.227), Color(0.886, 0.925, 0.98), Color(0.941, 0.565, 0.282)]
 
+## translucent, high-contrast HUD backing pill: deep navy glass, gold rim, inner top highlight, soft drop shadow
 static func _hud_pill(px := 14, py := 6, sk := 0.06) -> PanelContainer:
 	var pc := PanelContainer.new()
 	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.07, 0.14, 0.74)
+	sb.bg_color = Color(0.025, 0.055, 0.12, 0.78)
 	sb.skew = Vector2(sk, 0.0)
 	sb.set_corner_radius_all(14)
 	sb.set_border_width_all(2)
+	sb.border_width_top = 1
 	sb.border_width_bottom = 4
-	sb.border_color = Color(1.0, 0.82, 0.28, 0.65)
-	sb.shadow_color = Color(0, 0, 0, 0.36)
-	sb.shadow_size = 4
-	sb.shadow_offset = Vector2(0, 2)
+	sb.border_color = Color(1.0, 0.84, 0.32, 0.82)
+	sb.border_blend = false
+	sb.shadow_color = Color(0, 0, 0.03, 0.45)
+	sb.shadow_size = 6
+	sb.shadow_offset = Vector2(0, 3)
+	sb.anti_aliasing = true
 	sb.content_margin_left = px
 	sb.content_margin_right = px
 	sb.content_margin_top = py
@@ -89,24 +96,7 @@ void fragment() {
 }
 """
 
-const SPEED_SHADER := """
-shader_type canvas_item;
-uniform float amount = 0.0;
-uniform vec4 tint : source_color = vec4(1.0, 0.96, 0.86, 1.0);
-uniform sampler2D noise : repeat_enable, filter_linear;
-void fragment() {
-	vec2 p = UV - 0.5;
-	p.x *= SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
-	float a = atan(p.y, p.x) / 6.28318 + 0.5;
-	float r = length(p);
-	float n = texture(noise, vec2(a * 9.0, 0.37)).r;
-	float lane = fract(a * 180.0 + n * 3.0);
-	float streak = 1.0 - smoothstep(0.0, 0.18, abs(lane - 0.5));
-	float run = texture(noise, vec2(a * 23.0, r * 1.4 - TIME * 3.2)).r;
-	float l = streak * smoothstep(0.55, 0.75, run) * smoothstep(0.3, 0.75, r);
-	COLOR = vec4(tint.rgb, l * amount * 0.58);
-}
-"""
+# speed lines + focus vignette live in VisualFx.SCREEN_FX_SHADER
 
 func build() -> void:
 	root = Control.new()
@@ -119,7 +109,7 @@ func build() -> void:
 	speed_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sm := ShaderMaterial.new()
 	var sh := Shader.new()
-	sh.code = SPEED_SHADER
+	sh.code = VisualFx.SCREEN_FX_SHADER
 	sm.shader = sh
 	var nt := NoiseTexture2D.new()
 	nt.width = 256
@@ -273,12 +263,24 @@ func build() -> void:
 	splat_r.material = spm
 	splat_r.visible = false
 	root.add_child(splat_r)
+	apply_quality()
+
+## quality-dependent screen post-FX: subtle edge focus vignette (off on Low to save fill-rate)
+func apply_quality() -> void:
+	if speed_fx and speed_fx.material:
+		speed_fx.material.set_shader_parameter("vignette", VisualFx.vignette_strength(int(Game.setting("quality"))))
 
 ## turbo gauge (CNK curved nitro tachometer), angled speedometer, reserve bar and countdown lights
 func _draw_gauge() -> void:
 	var p: Kart = race.player
 	var vs := gauge.get_viewport_rect().size
 	var u: float = clamp(min(vs.x, vs.y) / 420.0, 0.8, 1.8)
+	# podium emblem: a gold / silver / bronze star tucked beside the rank number while in the top 3
+	if pos_l.visible and p.rank >= 1 and p.rank <= 3:
+		var pr := pos_l.get_global_rect()
+		var rc: Color = RANK_COLS[p.rank - 1]
+		var pulse := 1.0 + 0.08 * sin(Time.get_ticks_msec() * 0.006)
+		_star(gauge, pr.position + Vector2(pr.size.x + 2.0, 16.0), 11.0 * pulse, rc)
 	var w := 150.0 * u
 	var hgt := 15.0 * u
 	var c := Vector2(vs.x * 0.5, 42.0 + 46.0 * u)
@@ -332,8 +334,15 @@ func _draw_gauge() -> void:
 	var bdr_col := Color(0.38, 0.92, 1.0, 0.92) if draft_f > 0.12 else (fc if p.boost > 0.0 else Color(1.0, 0.82, 0.28, 0.65))
 	gauge.draw_polyline(PackedVector2Array([p0, p1, p2, p3, p0]), bdr_col, 2.0 * u, true)
 	var sp_frac := clampf(absf(p.s) / 42.0, 0.0, 1.0)
+	var arc_c := spd_c + Vector2(-2 * u, 6 * u)
+	# faint full-range track + 6 tick marks so the needle sweep reads instantly
+	gauge.draw_arc(arc_c, 33 * u, PI * 0.88, PI * 1.73, 16, Color(1, 1, 1, 0.16), 3.0 * u, true)
+	for ti in 6:
+		var ta := PI * 0.88 + PI * 0.85 * (float(ti) / 5.0)
+		var td := Vector2(cos(ta), sin(ta))
+		gauge.draw_line(arc_c + td * 29.0 * u, arc_c + td * 36.5 * u, Color(1, 1, 1, 0.5 if ti < 5 else 0.75), 1.3 * u, true)
 	if sp_frac > 0.02:
-		gauge.draw_arc(spd_c + Vector2(-2 * u, 6 * u), 33 * u, PI * 0.88, PI * 0.88 + PI * 0.85 * sp_frac, 16, fc, 3.0 * u, true)
+		gauge.draw_arc(arc_c, 33 * u, PI * 0.88, PI * 0.88 + PI * 0.85 * sp_frac, 16, fc, 3.0 * u, true)
 	if draft_f > 0.08:
 		gauge.draw_arc(spd_c + Vector2(-2 * u, 6 * u), 37.5 * u, PI * 0.88, PI * 0.88 + PI * 0.85 * draft_f, 16, Color(0.4, 0.94, 1.0, 0.9), 2.6 * u, true)
 	_txt(gauge, spd_c + Vector2(0, 4 * u), "%d" % kmh, int(29 * u), fc)
@@ -364,16 +373,17 @@ func _draw_gauge() -> void:
 	var a_perf := a0 + span * Kart.WIN_PERF
 	var a_cur := a0 + span * clampf(p.meter, 0.0, 1.0)
 	gauge.draw_arc(ac, ar, a0 - 0.04, a1 + 0.04, 32, Color(0.04, 0.06, 0.1, 0.78 * a), th + 6.0 * u, true)
-	gauge.draw_arc(ac, ar, a0, a_lo, 16, Color(0.1, 0.45, 0.25, 0.45 * a), th, true)
-	gauge.draw_arc(ac, ar, a_lo, a_perf, 10, Color(1.0, 0.82, 0.18, 0.58 * a), th, true)
-	gauge.draw_arc(ac, ar, a_perf, a1, 8, Color(1.0, 0.22, 0.12, 0.72 * a), th, true)
-	var fill := Color.html("38e85a").lerp(Color.html("ff9a1a"), clampf(p.meter / Kart.WIN_LO, 0.0, 1.0))
+	gauge.draw_arc(ac, ar, a0, a_lo, 16, Color(VisualFx.SPARK_TIER_0.darkened(0.45), 0.5 * a), th, true)
+	gauge.draw_arc(ac, ar, a_lo, a_perf, 10, Color(VisualFx.SPARK_TIER_1, 0.58 * a), th, true)
+	gauge.draw_arc(ac, ar, a_perf, a1, 8, Color(VisualFx.SPARK_TIER_2A, 0.72 * a), th, true)
+	# fill colour mirrors the drift sparks on the kart: cyan charging, orange-gold window, magenta/gold PERFECT strobe
+	var fill: Color = VisualFx.SPARK_TIER_0.lerp(Color.WHITE, 0.15 * clampf(p.meter / Kart.WIN_LO, 0.0, 1.0))
 	if p.backfire > 0.0:
 		fill = Color(0.32, 0.34, 0.38)
 	elif p.meter >= Kart.WIN_PERF:
-		fill = Color.html("ff2e1a") if int(Time.get_ticks_msec() / 60) % 2 == 0 else Color.html("ffe03a")
+		fill = VisualFx.spark_color(2, Time.get_ticks_msec())
 	elif p.meter >= Kart.WIN_LO:
-		fill = Color.html("ffe03a")
+		fill = VisualFx.SPARK_TIER_1
 	if p.meter > 0.01:
 		gauge.draw_arc(ac, ar, a0, a_cur, 28, Color(fill, a), th, true)
 	gauge.draw_arc(ac, ar + th * 0.52, a0 - 0.03, a1 + 0.03, 32, Color(1, 1, 1, 0.75 * a), 2.0 * u, true)
@@ -387,6 +397,17 @@ func _draw_gauge() -> void:
 		gauge.draw_arc(pc, 7.5 * u, 0, TAU, 18, Color(1.0, 0.85, 0.3, 0.75 * a), 1.5 * u)
 		if k < p.slide_n:
 			gauge.draw_circle(pc, 5.5 * u, Color(FIRE_COLS[min(3, 1 + k)], a))
+
+## crisp 5-point star with dark outline (podium emblem)
+func _star(ci: CanvasItem, c: Vector2, r: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in 10:
+		var ang := -PI * 0.5 + float(i) * PI / 5.0
+		var rr := r if i % 2 == 0 else r * 0.45
+		pts.append(c + Vector2(cos(ang), sin(ang)) * rr)
+	ci.draw_colored_polygon(pts, col)
+	pts.append(pts[0])
+	ci.draw_polyline(pts, Color(0.1, 0.06, 0.02, 0.85), 1.6, true)
 
 func _txt(ci: CanvasItem, c: Vector2, t: String, fs: int, col: Color) -> void:
 	var f: Font = Game.title_font
@@ -457,6 +478,11 @@ func _prep_map() -> void:
 	map_off = (mn + mx) * 0.5
 	for p in map_pts:
 		map_draw_pts.append(_mp(p.x, p.y))
+	map_pad_pts.clear()
+	for pd in race.pads:
+		var pi_: int = int(pd["i"])
+		var pl: float = float(pd["lat"])
+		map_pad_pts.append(_mp(tr.px[pi_] + tr.nx[pi_] * pl, tr.pz[pi_] + tr.nz[pi_] * pl))
 
 func _mp(x: float, z: float) -> Vector2:
 	return Vector2(85, 85) + (Vector2(x, z) - map_off) * map_scale
@@ -471,6 +497,11 @@ func _draw_map() -> void:
 	var s := _mp(tr.px[0], tr.pz[0])
 	map.draw_rect(Rect2(s - Vector2(7, 3), Vector2(14, 6)), Color.html("222222"))
 	map.draw_rect(Rect2(s - Vector2(6, 2), Vector2(12, 4)), Color.WHITE)
+	# boost pads: small pulsing green dots so upcoming turbo lines read on the minimap too
+	var pad_a := 0.72 + 0.28 * sin(Time.get_ticks_msec() * 0.008)
+	for pp in map_pad_pts:
+		map.draw_circle(pp, 4.6, Color(0.02, 0.1, 0.05, 0.85))
+		map.draw_circle(pp, 3.2, Color(0.35, 1.0, 0.45, pad_a))
 	if race.ghost_kart:
 		map.draw_circle(_mp(race.ghost_kart.px, race.ghost_kart.pz), 6.0, Color(0.5, 0.9, 1.0, 0.8))
 	for ri in range(race.ranked.size() - 1, -1, -1):
@@ -513,17 +544,40 @@ func _draw_item() -> void:
 func refresh(dt := 0.016) -> void:
 	var p: Kart = race.player
 	if p.rank != _last_rank:
-		if _last_rank > 0 and p.rank < _last_rank and race.state == "race":
+		if _last_rank > 0 and race.state == "race":
 			pos_l.pivot_offset = pos_l.size * 0.5
-			pos_l.scale = Vector2(1.34, 1.34)
 			if _rank_tw:
 				_rank_tw.kill()
 			_rank_tw = create_tween()
-			_rank_tw.tween_property(pos_l, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			if p.rank < _last_rank:
+				# gained a place: springy bounce
+				pos_l.scale = Vector2(1.34, 1.34)
+				pos_l.modulate = Color.WHITE
+				_rank_tw.tween_property(pos_l, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			else:
+				# lost a place: quick squash + red tint fade so it is noticed but not punishing
+				pos_l.scale = Vector2(0.86, 0.86)
+				pos_l.modulate = Color(1.0, 0.55, 0.5)
+				_rank_tw.set_parallel(true)
+				_rank_tw.tween_property(pos_l, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+				_rank_tw.tween_property(pos_l, "modulate", Color.WHITE, 0.4)
 		_last_rank = p.rank
 	pos_l.text = str(p.rank)
 	pos_l.label_settings.font_color = RANK_COLS[p.rank - 1] if p.rank >= 1 and p.rank <= 3 else Color.WHITE
-	lap_l.text = "TUR %d/%d" % [clamp(p.lap + 1, 1, race.laps), race.laps]
+	var cur_lap: int = clampi(p.lap + 1, 1, race.laps)
+	if cur_lap != _last_lap:
+		if _last_lap > 0 and race.state == "race":
+			# new lap: crisp scale pop with a warm gold flash
+			lap_l.pivot_offset = lap_l.size * 0.5
+			lap_l.scale = Vector2(1.3, 1.3)
+			lap_l.modulate = Color(1.6, 1.3, 0.45)
+			if _lap_tw:
+				_lap_tw.kill()
+			_lap_tw = create_tween().set_parallel(true)
+			_lap_tw.tween_property(lap_l, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			_lap_tw.tween_property(lap_l, "modulate", Color.WHITE, 0.6)
+		_last_lap = cur_lap
+	lap_l.text = "TUR %d/%d" % [cur_lap, race.laps]
 	time_l.text = Game.fmt_time(p.time if p.fin else race.race_t)
 	fruit_l.text = "%d" % p.fruit
 	fruit_l.label_settings.font_color = Color.html("ffcf3a") if p.fruit >= 10 else Color.WHITE
@@ -533,14 +587,16 @@ func refresh(dt := 0.016) -> void:
 		roll_i += 1
 	gauge_a = lerpf(gauge_a, 1.0 if p.dr != 0 else 0.0, 1.0 - exp(-16.0 * dt))
 	var draft_fx := clampf((p.draft_t - 0.15) / 1.1, 0.0, 1.0) * 0.42
-	var spd_tgt := maxf(draft_fx, (0.6 + 0.22 * p.fire_lvl) if p.boost > 0.0 else 0.0)
+	# barely-there peripheral streaks only in the last ~8% of top speed, full streaks on boost
+	var top_fx := clampf((absf(p.s) / maxf(p.top_speed(), 1.0) - 0.92) / 0.12, 0.0, 1.0) * 0.18
+	var spd_tgt := maxf(maxf(draft_fx, top_fx), (0.62 + 0.22 * p.fire_lvl) if p.boost > 0.0 else 0.0)
 	speed_amt = lerpf(speed_amt, spd_tgt, 1.0 - exp(-7.5 * dt))
 	item_name_l.text = "" if (p.item == "" or p.roll > 0.0) else (Race.ITEM_NAMES.get(p.item, "") + (" SUPER!" if p.fruit >= 10 else ""))
 	gauge.queue_redraw()
 	var st := Color(0.55, 0.92, 1.0) if (p.fire_lvl >= 3 or (p.boost <= 0.0 and draft_fx > 0.05)) else (Color(1.0, 0.88, 0.55) if p.fire_lvl == 2 else Color(1.0, 0.97, 0.9))
 	speed_fx.material.set_shader_parameter("tint", st)
 	speed_fx.material.set_shader_parameter("amount", speed_amt)
-	speed_fx.visible = speed_amt > 0.02
+	speed_fx.visible = speed_amt > 0.02 or int(Game.setting("quality")) > 0
 	item_box.queue_redraw()
 	map.queue_redraw()
 

@@ -128,6 +128,33 @@ func _run_ci_flow() -> void:
 	race.player.fruit = 10
 	race.player.item = "racheta"
 	race.use_item(race.player)
+	# Visual upgrade checks: pooled bursts (ring buffer wraps without allocating), pickup contact shadows,
+	# live quality switching and the camera-shake comfort toggle
+	if not _ci_assert(race.burst_pool.size() == 14 and race.pickup_shadow_mm != null and race.pickup_shadow_mm.instance_count == race.boxes.size() + race.fruits.size(), "VisualFx burst pool or pickup contact shadows missing"):
+		return
+	var b0 := race.burst_i
+	for _bi in 20:
+		race._burst(Vector3(race.player.px, race.player.py + 1.0, race.player.pz), [Color(1, 0.8, 0.2), Color(0.3, 0.9, 1.0)], 12, 6.0)
+	if not _ci_assert(race.burst_i == (b0 + 20) % 14 and race.get_child_count() > 0, "Burst pool ring buffer did not wrap correctly"):
+		return
+	var q_prev := int(Game.setting("quality"))
+	for qi in [0, 1, 2]:
+		Game.data["settings"]["quality"] = qi
+		_apply_quality(race.track)
+		race.refresh_quality()
+		await get_tree().process_frame
+	Game.data["settings"]["quality"] = q_prev
+	_apply_quality(race.track)
+	race.refresh_quality()
+	Game.data["settings"]["screen_shake"] = false
+	race.shake = 0.5
+	race._camera(0.016)
+	if not _ci_assert(race.shake == 0.0, "Screen shake toggle did not suppress camera shake"):
+		return
+	Game.data["settings"]["screen_shake"] = true
+	race.kart_event(race.player, "boost_jolt")
+	if not _ci_assert(race.shake >= 0.11, "Boost jolt did not trigger camera micro-shake"):
+		return
 	Sfx.set_music_pitch(1.06)
 	for mname in ["beach", "jungle", "volcano", "ice", "menu"]:
 		Sfx.play_music(mname)
@@ -181,7 +208,7 @@ func _run_ci_flow() -> void:
 			return
 		tr.queue_free()
 	await get_tree().process_frame
-	print("CI_FLOW_PASSED: menu, pilot, track+Inainte, race, boost/item/pause, trial, cup, and all 18 tracks OK")
+	print("CI_FLOW_PASSED: menu, pilot, track+Inainte, race, boost/item/pause, VisualFx pool+shadows+quality+shake, trial, cup, and all 18 tracks OK")
 	get_tree().quit(0)
 
 func _run_test() -> void:
@@ -360,6 +387,20 @@ func _apply_quality(tr: Track) -> void:
 	if tr and tr.sun:
 		tr.sun.shadow_enabled = q > 0
 		tr.env.glow_enabled = q > 0
+
+## cycles Low → Medium → High → Ultra, applies it live (viewport, shadows, bloom, particles, vignette)
+## and returns a note when the renderer switch (Ultra / Forward+) needs a restart
+func _cycle_quality() -> String:
+	var nq := (int(Game.setting("quality")) + 1) % 4
+	Game.set_setting("quality", nq)
+	var want_fp := nq == 3
+	_write_override(want_fp)
+	var is_fp := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var active_tr: Track = race.track if is_instance_valid(race) else (bg_track if is_instance_valid(bg_track) else null)
+	_apply_quality(active_tr)
+	if is_instance_valid(race):
+		race.refresh_quality()
+	return "Repornește jocul ca să se aplice." if want_fp != is_fp else ""
 
 # ---------------------------------------------------------------- screens
 func _clear() -> void:
@@ -673,7 +714,7 @@ func show_settings() -> void:
 	var h := UiKit.label("Setări", 56, Color.html("ffcf3a"), 14)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
-	var opts := [["music", "Muzică"], ["sfx", "Efecte sonore"], ["auto_gas", "Accelerare automată"], ["vibrate", "Vibrații"]]
+	var opts := [["music", "Muzică"], ["sfx", "Efecte sonore"], ["auto_gas", "Accelerare automată"], ["vibrate", "Vibrații"], ["screen_shake", "Tremur cameră"]]
 	for o in opts:
 		var b := UiKit.button("", Color.html("2f7de0"), 26, 420)
 		var upd := func(): b.text = "%s: %s" % [o[1], "DA" if Game.setting(o[0]) else "NU"]
@@ -709,19 +750,13 @@ func show_settings() -> void:
 		Game.set_setting("tilt_invert", not Game.setting("tilt_invert"))
 		ib_upd.call())
 	row.add_child(ib)
-	var qn := ["Grafică: Rapidă", "Grafică: Echilibrată", "Grafică: Maximă", "Grafică: Ultra (S24 / telefoane puternice)"]
-	var qb := UiKit.button(qn[Game.setting("quality")], Color.html("8e44c4"), 26, 420)
+	var qn: Array = VisualFx.QUALITY_NAMES
+	var qb := UiKit.button(qn[clampi(int(Game.setting("quality")), 0, 3)], Color.html("8e44c4"), 26, 420)
 	var note := UiKit.label("", 20, Color.html("ffcf3a"), 6, false)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	qb.pressed.connect(func():
-		var nq := (int(Game.setting("quality")) + 1) % 4
-		Game.set_setting("quality", nq)
-		qb.text = qn[nq]
-		var want_fp := nq == 3
-		_write_override(want_fp)
-		var is_fp := RenderingServer.get_current_rendering_method() == "forward_plus"
-		note.text = "Repornește jocul ca să se aplice." if want_fp != is_fp else ""
-		_apply_quality(bg_track if bg else null))
+		note.text = _cycle_quality()
+		qb.text = qn[clampi(int(Game.setting("quality")), 0, 3)])
 	v.add_child(qb)
 	v.add_child(note)
 	var back := UiKit.button("Înapoi", Color.html("4a5a6a"), 26, 180)
@@ -803,6 +838,20 @@ func _pause() -> void:
 		get_tree().paused = false
 		start_race(race.mode, race.track_index))
 	v.add_child(r)
+	# live visual comfort / performance toggles (apply instantly, no restart except Ultra renderer switch)
+	var qn: Array = VisualFx.QUALITY_NAMES
+	var qb := UiKit.button(qn[clampi(int(Game.setting("quality")), 0, 3)], Color.html("8e44c4"), 22, 300)
+	qb.pressed.connect(func():
+		var note := _cycle_quality()
+		qb.text = String(qn[clampi(int(Game.setting("quality")), 0, 3)]) + ("\n" + note if note != "" else ""))
+	v.add_child(qb)
+	var shb := UiKit.button("", Color.html("367088"), 22, 300)
+	var shb_upd := func(): shb.text = "Tremur cameră: %s" % ("DA" if Game.setting("screen_shake") != false else "NU")
+	shb_upd.call()
+	shb.pressed.connect(func():
+		Game.set_setting("screen_shake", Game.setting("screen_shake") == false)
+		shb_upd.call())
+	v.add_child(shb)
 	var q := UiKit.button("Meniu principal", Color.html("4a5a6a"), 26, 300)
 	q.pressed.connect(func():
 		_end_race()

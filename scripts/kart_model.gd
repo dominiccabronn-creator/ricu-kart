@@ -31,10 +31,21 @@ var wheel_glow_mat: StandardMaterial3D
 var boost_ring: MeshInstance3D
 var boost_ring_mat: StandardMaterial3D
 var boost_ring_t := 0.0
+var paint_shader_mat: ShaderMaterial
+var boost_flash_t := 0.0
+var steering_wheel: Node3D
 var aero_trails: Array[MeshInstance3D] = []
 var aero_mat: ShaderMaterial
 var aero_amt := 0.0
 var _gl_compat := false
+static var _shared_shaders := {}
+
+static func _get_shader(key: String, code: String) -> Shader:
+	if not _shared_shaders.has(key):
+		var sh := Shader.new()
+		sh.code = code
+		_shared_shaders[key] = sh
+	return _shared_shaders[key]
 
 const AERO_SHADER := """
 shader_type spatial;
@@ -123,8 +134,14 @@ uniform vec4 base : source_color;
 uniform vec4 stripe : source_color;
 uniform vec4 accent : source_color;
 uniform vec4 trim_hi : source_color = vec4(1.0, 0.86, 0.22, 1.0);
+uniform float boost_flash = 0.0;
+uniform vec4 flash_col : source_color = vec4(1.0, 0.72, 0.18, 1.0);
 varying vec3 lp;
-void vertex() { lp = VERTEX; }
+varying float wn_y;
+void vertex() {
+	lp = VERTEX;
+	wn_y = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
+}
 void fragment() {
 	float ax = abs(lp.x);
 	// bold twin CNK hood/chassis stripes with golden pin-stripe edge
@@ -138,15 +155,18 @@ void fragment() {
 	c = mix(c, trim_hi.rgb, pin * 0.9);
 	c = mix(c, mix(vec3(0.08, 0.08, 0.1), vec3(0.98, 0.98, 0.98), chk), band * 0.85);
 	c = mix(c, accent.rgb, low * 0.9);
-	// subtle stylized cartoon Fresnel pop so the kart stands out against every track
-	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.8);
-	ALBEDO = c * (1.0 + fres * 0.18);
-	METALLIC = 0.36;
-	ROUGHNESS = 0.17;
+	// cool sky hemisphere tint + stylized cartoon Fresnel rim pop against every track
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.6);
+	float sky_up = clamp(wn_y * 0.5 + 0.5, 0.0, 1.0);
+	c += vec3(0.04, 0.07, 0.12) * sky_up * (0.4 + fres * 0.8);
+	ALBEDO = mix(c * (1.0 + fres * 0.20), flash_col.rgb, boost_flash * 0.25);
+	EMISSION = flash_col.rgb * boost_flash * (0.35 + fres * 0.95);
+	METALLIC = 0.38;
+	ROUGHNESS = 0.15;
 	CLEARCOAT = 1.0;
-	CLEARCOAT_ROUGHNESS = 0.03;
-	RIM = 0.52;
-	RIM_TINT = 0.45;
+	CLEARCOAT_ROUGHNESS = 0.025;
+	RIM = 0.58;
+	RIM_TINT = 0.42;
 }
 """
 
@@ -166,10 +186,8 @@ static func m(c: Color, rough := 0.5, metal := 0.0, clear := false, rim := 0.0) 
 	return mt
 
 static func paint_mat(base: Color) -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = PAINT_SHADER
 	var mt := ShaderMaterial.new()
-	mt.shader = sh
+	mt.shader = _get_shader("paint", PAINT_SHADER)
 	mt.set_shader_parameter("base", base)
 	mt.set_shader_parameter("stripe", Color(0.98, 0.98, 0.98) if base.get_luminance() < 0.72 else Color(0.12, 0.13, 0.18))
 	mt.set_shader_parameter("accent", base.darkened(0.55))
@@ -282,6 +300,8 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	var gold := m(Color(1.0, 0.8, 0.24), 0.16, 1.0)
 	var seat := m(Color(0.16, 0.14, 0.15), 0.55)
 	var paint_m: Material = paint_mat(kc)
+	if not ghost and paint_m is ShaderMaterial:
+		paint_shader_mat = paint_m as ShaderMaterial
 	var trim := m(kc.darkened(0.2), 0.22, 0.42, true, 0.45)
 	var side_stripe := m(kc.lightened(0.2), 0.35, 0.15, true, 0.35)
 	if ghost:
@@ -338,14 +358,22 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	# heavy axles / suspension wishbones
 	for z in [0.84, -0.82]:
 		part(cyl(0.05, 0.05, 1.72, 8), chrome, Vector3(0, 0.36, z), Vector3(0, 0, PI / 2))
-	# cockpit & bucket seat
+	# cockpit, bucket seat & rotatable steering wheel pivot
 	part(box(0.76, 0.64, 0.2), seat, Vector3(0, 0.76, -0.55), Vector3(-0.28, 0, 0))
 	part(box(0.74, 0.14, 0.52), seat, Vector3(0, 0.5, -0.32))
+	var sw_col := Node3D.new()
+	sw_col.position = Vector3(0, 0.87, 0.34)
+	sw_col.rotation = Vector3(-0.9, 0, 0)
+	body.add_child(sw_col)
+	steering_wheel = Node3D.new()
+	sw_col.add_child(steering_wheel)
 	var sw := TorusMesh.new()
 	sw.inner_radius = 0.13
 	sw.outer_radius = 0.19
 	sw.rings = 16
-	part(sw, dark, Vector3(0, 0.87, 0.34), Vector3(-0.9, 0, 0))
+	part(sw, dark, Vector3.ZERO, Vector3.ZERO, Vector3.ONE, steering_wheel, false)
+	part(box(0.28, 0.025, 0.035), chrome, Vector3.ZERO, Vector3.ZERO, Vector3.ONE, steering_wheel, false)
+	part(box(0.045, 0.04, 0.055), trim, Vector3(0, 0, 0.16), Vector3.ZERO, Vector3.ONE, steering_wheel, false)
 	part(cyl(0.03, 0.03, 0.42, 6), chrome, Vector3(0, 0.7, 0.46), Vector3(-0.9, 0, 0))
 	# CNK turbo engine bay: blower intake, twin glowing nitro canisters & flared angled rocket exhausts
 	part(box(0.84, 0.42, 0.56), carbon, Vector3(0, 0.62, -1.02))
@@ -363,9 +391,7 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 		part(cyl(0.105, 0.105, 0.06, 12), gold, Vector3(s * 0.44, 0.98, -0.87), Vector3(0.25, 0, -s * 0.18))
 		part(cyl(0.105, 0.105, 0.06, 12), gold, Vector3(s * 0.4, 0.66, -0.97), Vector3(0.25, 0, -s * 0.18))
 	var flame_m := ShaderMaterial.new()
-	var flame_sh := Shader.new()
-	flame_sh.code = FLAME_SHADER
-	flame_m.shader = flame_sh
+	flame_m.shader = _get_shader("flame", FLAME_SHADER)
 	if _gl_compat:
 		flame_m.set_shader_parameter("gain", 0.95)
 	for s in [-1.0, 1.0]:
@@ -409,9 +435,7 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	part(box(1.48, 0.06, 0.22), carbon, Vector3(0, 1.12, -1.34), Vector3(0.3, 0, 0))
 	if not ghost:
 		aero_mat = ShaderMaterial.new()
-		var ash := Shader.new()
-		ash.code = AERO_SHADER
-		aero_mat.shader = ash
+		aero_mat.shader = _get_shader("aero", AERO_SHADER)
 	var trail_mesh := cyl(0.065, 0.006, 3.2, 8)
 	for s in [-1.0, 1.0]:
 		part(box(0.065, 0.48, 0.62), paint_m, Vector3(s * 0.88, 1.16, -1.2))
@@ -455,9 +479,7 @@ func build(ch: Dictionary, number: int, is_ghost := false) -> void:
 	_driver(ch)
 	# CNK hex-energy shield bubble
 	shield_mat = ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = SHIELD_SHADER
-	shield_mat.shader = sh
+	shield_mat.shader = _get_shader("shield", SHIELD_SHADER)
 	shield = MeshInstance3D.new()
 	shield.mesh = sph(2.05, 26, 16)
 	shield.material_override = shield_mat
@@ -622,34 +644,37 @@ func _driver(ch: Dictionary) -> void:
 		part(scarf, m(Color(1.0, 0.85, 0.2), 0.6), Vector3(0, 0.7, 0.02), Vector3.ZERO, Vector3(1, 0.7, 1), d)
 		part(box(0.12, 0.04, 0.5), m(Color(1.0, 0.85, 0.2), 0.6), Vector3(0.12, 0.68, -0.3), Vector3(0.4, 0.3, 0), Vector3.ONE, d)
 	elif ch["name"] == "Ursu":
-		part(sph(0.36, 20, 10), m(Color(0.2, 0.55, 0.25), 0.5), Vector3(0, 0.2, -0.02), Vector3(0, 0, 0), Vector3(1.02, 0.55, 1.02), head)
-		part(box(0.34, 0.04, 0.26), m(Color(0.2, 0.55, 0.25), 0.5), Vector3(0, 0.2, 0.36), Vector3(-0.15, 0, 0), Vector3.ONE, head)
+		var helm_u := m(Color(0.2, 0.58, 0.26), 0.18, 0.12, true, 0.35)
+		part(sph(0.36, 20, 10), helm_u, Vector3(0, 0.2, -0.02), Vector3(0, 0, 0), Vector3(1.02, 0.55, 1.02), head)
+		part(box(0.34, 0.04, 0.26), helm_u, Vector3(0, 0.2, 0.36), Vector3(-0.15, 0, 0), Vector3.ONE, head)
 	elif ch["name"] == "Pisi":
-		var bow := m(Color(1.0, 0.3, 0.55), 0.4)
+		var bow := m(Color(1.0, 0.3, 0.55), 0.24, 0.05, true, 0.3)
 		for s in [-1.0, 1.0]:
 			part(sph(0.07), bow, Vector3(0.14 + s * 0.08, 0.3, 0.1), Vector3.ZERO, Vector3(1, 0.7, 0.5), head)
 	elif ch["name"] == "Lupu":
 		var band := TorusMesh.new()
 		band.inner_radius = 0.16
 		band.outer_radius = 0.24
-		part(band, m(Color(0.85, 0.12, 0.12), 0.6), Vector3(0, 0.7, 0.02), Vector3.ZERO, Vector3(1, 0.7, 1), d)
-		part(box(0.18, 0.12, 0.04), m(Color(0.85, 0.12, 0.12), 0.6), Vector3(0, 0.62, 0.22), Vector3(0.3, 0, 0), Vector3.ONE, d)
+		part(band, m(Color(0.85, 0.12, 0.12), 0.55), Vector3(0, 0.7, 0.02), Vector3.ZERO, Vector3(1, 0.7, 1), d)
+		part(box(0.18, 0.12, 0.04), m(Color(0.85, 0.12, 0.12), 0.55), Vector3(0, 0.62, 0.22), Vector3(0.3, 0, 0), Vector3.ONE, d)
 	elif ch["name"] == "Bufnița":
 		var rim := TorusMesh.new()
 		rim.inner_radius = 0.1
 		rim.outer_radius = 0.125
+		var rim_mt := m(Color(0.22, 0.16, 0.08), 0.18, 0.75, true)
 		for s in [-1.0, 1.0]:
-			part(rim, m(Color(0.15, 0.1, 0.05), 0.3, 0.5), Vector3(s * 0.155, 0.07, 0.37), Vector3(PI / 2, 0, 0), Vector3.ONE, head, false)
+			part(rim, rim_mt, Vector3(s * 0.155, 0.07, 0.37), Vector3(PI / 2, 0, 0), Vector3.ONE, head, false)
 	elif ch["name"] == "Crocu":
-		part(sph(0.35, 18, 10), m(Color(0.95, 0.85, 0.2), 0.5), Vector3(0, 0.2, -0.05), Vector3.ZERO, Vector3(1.02, 0.5, 1.02), head)
-		part(box(0.3, 0.04, 0.24), m(Color(0.95, 0.85, 0.2), 0.5), Vector3(0, 0.2, -0.36), Vector3(0.15, 0, 0), Vector3.ONE, head)
+		var helm_c := m(Color(0.98, 0.86, 0.18), 0.18, 0.12, true, 0.35)
+		part(sph(0.35, 18, 10), helm_c, Vector3(0, 0.2, -0.05), Vector3.ZERO, Vector3(1.02, 0.5, 1.02), head)
+		part(box(0.3, 0.04, 0.24), helm_c, Vector3(0, 0.2, -0.36), Vector3(0.15, 0, 0), Vector3.ONE, head)
 	elif ch["name"] == "Pingo":
-		var hat := m(Color(0.9, 0.15, 0.2), 0.6)
+		var hat := m(Color(0.92, 0.16, 0.22), 0.38, 0.0, true, 0.3)
 		part(cyl(0.001, 0.22, 0.32, 16), hat, Vector3(0, 0.42, -0.03), Vector3(-0.2, 0, 0), Vector3.ONE, head)
-		part(sph(0.07), m(Color.WHITE, 0.8), Vector3(0, 0.6, -0.08), Vector3.ZERO, Vector3.ONE, head)
+		part(sph(0.07), m(Color.WHITE, 0.75), Vector3(0, 0.6, -0.08), Vector3.ZERO, Vector3.ONE, head)
 
 func _effects() -> void:
-	spark_mat = emissive(Color(1.0, 0.95, 0.65), 2.2 if _gl_compat else 4.8)
+	spark_mat = emissive(VisualFx.SPARK_TIER_0, 2.2 if _gl_compat else 4.6)
 	for s in [-1.0, 1.0]:
 		var p := CPUParticles3D.new()
 		p.emitting = false
@@ -736,11 +761,11 @@ func _effects() -> void:
 	fire.local_coords = false
 	body.add_child(fire)
 	# bright sparks where the kart's side rubs a wall or barrier
-	var scm := emissive(Color(1.0, 0.75, 0.3), 6.0)
+	var scm := emissive(Color(1.0, 0.75, 0.3), 2.6 if _gl_compat else 5.5)
 	for sd in [-1.0, 1.0]:
 		var sp := CPUParticles3D.new()
 		sp.emitting = false
-		sp.amount = 28
+		sp.amount = 24
 		sp.lifetime = 0.4
 		var bm := BoxMesh.new()
 		bm.size = Vector3(0.04, 0.04, 0.22)
@@ -756,29 +781,53 @@ func _effects() -> void:
 		sp.local_coords = false
 		body.add_child(sp)
 		scrape_sparks.append(sp)
-	# light grit kicked up by the tyres when they run over the kerb
+	# surface-aware grit/dust/spray kicked up by the tyres on kerbs & track edges
 	kerb_dust = CPUParticles3D.new()
 	kerb_dust.emitting = false
-	kerb_dust.amount = 14
-	kerb_dust.lifetime = 0.5
+	kerb_dust.amount = 16
+	kerb_dust.lifetime = 0.52
 	var dq := QuadMesh.new()
-	dq.size = Vector2(0.45, 0.45)
+	dq.size = Vector2(0.48, 0.48)
 	dq.material = sm
 	kerb_dust.mesh = dq
-	kerb_dust.position = Vector3(0, 0.15, -0.8)
-	kerb_dust.direction = Vector3(0, 0.6, -1)
-	kerb_dust.spread = 30.0
-	kerb_dust.initial_velocity_min = 1.0
-	kerb_dust.initial_velocity_max = 2.5
-	kerb_dust.gravity = Vector3(0, 0.5, 0)
-	kerb_dust.scale_amount_min = 0.5
-	kerb_dust.scale_amount_max = 1.2
+	kerb_dust.position = Vector3(0, 0.16, -0.82)
+	kerb_dust.direction = Vector3(0, 0.65, -1)
+	kerb_dust.spread = 32.0
+	kerb_dust.initial_velocity_min = 1.2
+	kerb_dust.initial_velocity_max = 2.8
+	kerb_dust.gravity = Vector3(0, 0.45, 0)
+	kerb_dust.scale_amount_min = 0.55
+	kerb_dust.scale_amount_max = 1.3
 	var dg := Gradient.new()
-	dg.set_color(0, Color(0.95, 0.9, 0.8, 0.45))
+	dg.set_color(0, Color(0.95, 0.9, 0.8, 0.5))
 	dg.set_color(1, Color(0.95, 0.9, 0.8, 0.0))
 	kerb_dust.color_ramp = dg
 	kerb_dust.local_coords = false
 	body.add_child(kerb_dust)
+
+## Tints tyre dust & slide smoke to match the track surface and scales emitter counts by quality tier
+func apply_track_theme(theme_name: String, quality: int) -> void:
+	if ghost:
+		return
+	var psc := VisualFx.particle_scale(quality)
+	if kerb_dust and kerb_dust.color_ramp:
+		var dc := VisualFx.surface_dust_color(theme_name)
+		kerb_dust.color_ramp.set_color(0, dc)
+		kerb_dust.color_ramp.set_color(1, Color(dc.r, dc.g, dc.b, 0.0))
+		kerb_dust.amount = maxi(6, int(round(16.0 * psc)))
+	if smoke and smoke.color_ramp:
+		var sc := VisualFx.surface_smoke_color(theme_name)
+		smoke.color_ramp.set_color(0, sc)
+		smoke.color_ramp.set_color(1, Color(sc.r, sc.g, sc.b, 0.0))
+		smoke.amount = maxi(10, int(round(24.0 * psc)))
+	if fire:
+		fire.amount = maxi(12, int(round(30.0 * psc)))
+	var spk_n := maxi(12, int(round(30.0 * psc)))
+	for p in sparks:
+		p.amount = spk_n
+	var scr_n := maxi(10, int(round(24.0 * psc)))
+	for sp in scrape_sparks:
+		sp.amount = scr_n
 
 const FIRE_COLS := [Color(1.0, 0.42, 0.08), Color(1.0, 0.3, 0.06), Color(1.0, 0.72, 0.12), Color(0.18, 0.86, 1.0)]
 
@@ -791,26 +840,38 @@ func set_fire(lvl: int, on: bool) -> void:
 			var mt = f.material_override
 			if mt is ShaderMaterial:
 				mt.set_shader_parameter("col", c)
-			f.scale = Vector3(1.0 + lvl * 0.16, (0.85 + randf() * 0.65) * (1.0 + lvl * 0.28), 1.0 + lvl * 0.16)
+			f.scale = Vector3(1.0 + lvl * 0.18, (0.88 + randf() * 0.65) * (1.0 + lvl * 0.30), 1.0 + lvl * 0.18)
 	if fire_mat:
 		fire_mat.albedo_color = c
 
+## Drift sparks escalate by charge tier: Cyan-Blue (charging) -> Fiery Orange-Gold (window) -> Magenta/Gold (perfect)
 func set_spark_level(lv: int, on: bool) -> void:
+	var sc_min := 0.85 if lv <= 0 else (1.15 if lv == 1 else 1.38)
+	var sc_max := 1.15 if lv <= 0 else (1.55 if lv == 1 else 1.88)
+	var vmax := 9.5 if lv <= 0 else (11.5 if lv == 1 else 13.5)
 	for p in sparks:
 		p.emitting = on
-	if spark_mat:
-		var c := Color(1.0, 0.95, 0.72)
-		if lv == 1:
-			c = Color(1.0, 0.72, 0.15)
-		elif lv >= 2:
-			c = Color(1.0, 0.25, 0.12)
+		if on:
+			p.scale_amount_min = sc_min
+			p.scale_amount_max = sc_max
+			p.initial_velocity_max = vmax
+	if spark_mat and on:
+		var c := VisualFx.spark_color(lv, Time.get_ticks_msec())
 		spark_mat.albedo_color = c
 		spark_mat.emission = c
+		var e_base := 2.2 if _gl_compat else 4.6
+		spark_mat.emission_energy_multiplier = e_base * (1.0 + float(clampi(lv, 0, 2)) * 0.22)
 
 func trigger_boost_ring(lvl: int) -> void:
-	if ghost or boost_ring == null or boost_ring_mat == null:
+	if ghost:
 		return
 	var c: Color = FIRE_COLS[clampi(lvl, 0, 3)]
+	boost_flash_t = 0.26
+	if paint_shader_mat:
+		paint_shader_mat.set_shader_parameter("flash_col", c.lightened(0.22))
+		paint_shader_mat.set_shader_parameter("boost_flash", 0.7 if _gl_compat else 1.0)
+	if boost_ring == null or boost_ring_mat == null:
+		return
 	boost_ring_t = 0.28
 	boost_ring.visible = true
 	boost_ring.scale = Vector3.ONE * 0.55
@@ -821,14 +882,19 @@ func trigger_boost_ring(lvl: int) -> void:
 func update_cnk_fx(dt: float, meter: float, dr: int, boost_on: bool, fire_lvl: int, invuln_on: bool, draft_amt := 0.0, trick_on := false) -> void:
 	if ghost:
 		return
+	if boost_flash_t > 0.0:
+		boost_flash_t = maxf(0.0, boost_flash_t - dt)
+		if paint_shader_mat:
+			var bf := (boost_flash_t / 0.26) * (0.7 if _gl_compat else 1.0)
+			paint_shader_mat.set_shader_parameter("boost_flash", bf)
 	if boost_ring and boost_ring_mat and boost_ring_t > 0.0:
 		boost_ring_t -= dt
 		if boost_ring_t <= 0.0:
 			boost_ring.visible = false
 		else:
 			var prog := 1.0 - clampf(boost_ring_t / 0.28, 0.0, 1.0)
-			boost_ring.scale = Vector3.ONE * lerpf(0.55, 2.25, prog)
-			boost_ring.position.z = lerpf(-1.85, -2.75, prog)
+			boost_ring.scale = Vector3.ONE * lerpf(0.55, 2.35, prog)
+			boost_ring.position.z = lerpf(-1.85, -2.8, prog)
 			boost_ring_mat.albedo_color.a = (1.0 - prog) * (0.65 if _gl_compat else 0.9)
 	var fc: Color = FIRE_COLS[clampi(fire_lvl, 1, 3)]
 	var aero_tgt := maxf(draft_amt * 0.85, (0.65 + 0.12 * fire_lvl) if boost_on else (0.9 if trick_on else 0.0))
@@ -852,10 +918,12 @@ func update_cnk_fx(dt: float, meter: float, dr: int, boost_on: bool, fire_lvl: i
 		exhaust_glow_mat.emission = ec
 		exhaust_glow_mat.emission_energy_multiplier = (2.2 if _gl_compat else 4.5) if boost_on else 0.35
 	if wheel_glow_mat:
-		var wc := Color(1.0, 0.78, 0.2).lerp(Color(1.0, 0.25, 0.1), meter) if dr != 0 else Color(1.0, 0.78, 0.2)
+		var wc := VisualFx.SPARK_TIER_0.lerp(VisualFx.SPARK_TIER_1, clampf(meter / 0.88, 0.0, 1.0)) if dr != 0 else Color(1.0, 0.78, 0.2)
+		if dr != 0 and meter >= 0.88:
+			wc = VisualFx.SPARK_TIER_2A
 		wheel_glow_mat.albedo_color = wc
 		wheel_glow_mat.emission = wc
-		wheel_glow_mat.emission_energy_multiplier = (0.2 + meter * (1.6 if _gl_compat else 3.2)) if dr != 0 else 0.2
+		wheel_glow_mat.emission_energy_multiplier = (0.25 + meter * (1.7 if _gl_compat else 3.4)) if dr != 0 else 0.2
 	if shield and shield.visible:
 		shield.rotation.y += dt * 1.4
 		if shield_mat:
@@ -865,9 +933,9 @@ func update_cnk_fx(dt: float, meter: float, dr: int, boost_on: bool, fire_lvl: i
 func add_blob() -> void:
 	if _blob_mat == null:
 		var g := Gradient.new()
-		g.set_color(0, Color(0, 0, 0, 0.64))
+		g.set_color(0, Color(0, 0, 0, 0.66))
 		g.set_color(1, Color(0, 0, 0, 0.0))
-		g.add_point(0.55, Color(0, 0, 0, 0.34))
+		g.add_point(0.55, Color(0, 0, 0, 0.36))
 		var gt := GradientTexture2D.new()
 		gt.gradient = g
 		gt.fill = GradientTexture2D.FILL_RADIAL
@@ -882,7 +950,7 @@ func add_blob() -> void:
 		_blob_mat.albedo_texture = gt
 		_blob_mat.render_priority = 3
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(2.5, 3.7)
+	pm.size = Vector2(2.55, 3.8)
 	blob = MeshInstance3D.new()
 	blob.mesh = pm
 	blob.material_override = _blob_mat
@@ -893,9 +961,7 @@ func add_blob() -> void:
 ## visible light cones from both headlights (every kart, night tracks only; no real light)
 func add_beams() -> void:
 	var mt := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = BEAM_SHADER
-	mt.shader = sh
+	mt.shader = _get_shader("beam", BEAM_SHADER)
 	for s in [-1.0, 1.0]:
 		var cone := CylinderMesh.new()
 		cone.top_radius = 0.08

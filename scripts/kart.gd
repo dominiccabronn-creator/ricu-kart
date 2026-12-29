@@ -93,6 +93,12 @@ var draft_cd := 0.0
 var trick_t := 0.0
 var trick_armed := false
 var drift_prev := false
+# visual-only chassis dynamics (spring-damper bounce, accel squat / brake dive); never feeds physics
+var _vis_prev_s := 0.0
+var _vis_prev_vy := 0.0
+var _susp_y := 0.0
+var _susp_v := 0.0
+var _pitch_dyn := 0.0
 
 func setup(c: Dictionary, char_index: int, number: int, ghost := false) -> void:
 	ch = c
@@ -319,6 +325,7 @@ func give_boost(t: float, lvl := 1) -> void:
 	fire_lvl = max(fire_lvl, lvl)
 	if fresh and t >= 0.25 and model:
 		model.trigger_boost_ring(fire_lvl)
+		_event("boost_jolt")
 	if is_player:
 		Sfx.play("boost", -3.0, 1.0 + 0.08 * lvl)
 
@@ -439,13 +446,26 @@ func _vertical(dt: float, tr: Track) -> void:
 func update_visual(dt: float, t: float, tr: Track) -> void:
 	position = Vector3(px, py, pz)
 	rotation.y = h - (dr * 0.28 if dr != 0 else 0.0) + spin_a
+	# visual-only longitudinal weight transfer: squat on accel/boost, nose-dive when braking
+	var sdt: float = maxf(dt, 0.001)
+	var braking: bool = last_ctl.get("brake", false) and grounded and s > 3.0
+	var accel_p: float = clampf((s - _vis_prev_s) / sdt * 0.0018, -0.04, 0.045) + (0.032 if boost > 0.0 else 0.0) - (0.032 if braking else 0.0)
+	_vis_prev_s = s
+	_pitch_dyn = lerpf(_pitch_dyn, accel_p if grounded else 0.0, 1.0 - exp(-10.0 * dt))
 	var pitch := 0.0
 	if grounded:
-		pitch = -atan(tr.slope(idx) * cos(wrapf(h - tr.heading_at(idx), -PI, PI))) + (0.042 if boost > 0.0 else 0.0)
+		pitch = -atan(tr.slope(idx) * cos(wrapf(h - tr.heading_at(idx), -PI, PI))) + _pitch_dyn
 	else:
 		pitch = clamp(-vy * 0.02, -0.25, 0.25)
 	var kp := 1.0 - exp(-9.0 * dt)
 	rotation.x = lerp_angle(rotation.x, pitch, kp)
+	# visual-only spring-damper suspension: crests, dips and landings compress the chassis briefly
+	var dvy: float = vy - _vis_prev_vy
+	_vis_prev_vy = vy
+	if grounded and absf(dvy) > 1.5:
+		_susp_v += clampf(-dvy * 0.045, -0.45, 0.35)
+	_susp_v += (-_susp_y * 135.0 - _susp_v * 14.5) * dt
+	_susp_y = clampf(_susp_y + _susp_v * dt, -0.085, 0.085)
 	var b := model.body
 	var curve_lean := clampf(yaw_v * s * 0.0022, -0.09, 0.09)
 	if trick_t > 0.0:
@@ -455,10 +475,12 @@ func update_visual(dt: float, t: float, tr: Track) -> void:
 		b.rotation.z = lerp_angle(b.rotation.z, -dr * 0.11 - curve_lean - steer_vis * 0.04 * minf(1.0, absf(s) / 18.0), 1.0 - exp(-10.0 * dt))
 	var sq := squash
 	b.scale = Vector3(1.0 + sq * 0.12, 1.0 - sq * 0.18, 1.0 + sq * 0.08)
-	# kerb rumble + subtle engine idle purr when stationary
+	# kerb rumble + subtle engine idle purr when stationary + suspension travel
 	var chat := on_kerb * clampf(absf(s) / 25.0, 0.0, 1.0)
-	b.position.y = (sin(t * 71.0) * 0.5 + sin(t * 43.0) * 0.5) * 0.03 * chat + (sin(t * 42.0) * 0.005 if grounded and absf(s) < 3.0 else 0.0)
+	b.position.y = (sin(t * 71.0) * 0.5 + sin(t * 43.0) * 0.5) * 0.03 * chat + (sin(t * 42.0) * 0.005 if grounded and absf(s) < 3.0 else 0.0) + _susp_y
 	b.rotation.x = sin(t * 57.0) * 0.012 * chat + (sin((1.0 - trick_t / 0.46) * PI) * 0.16 if trick_t > 0.0 else 0.0)
+	if model.steering_wheel:
+		model.steering_wheel.rotation.y = -steer_vis * 0.95
 	if model.blob:
 		# stays on the ground under a jumping kart, fading and shrinking with height
 		var gy := tr.height_at(idx, px, pz)

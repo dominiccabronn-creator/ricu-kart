@@ -79,6 +79,11 @@ var skid_mat: ShaderMaterial
 var skid_i := 0
 var kerb_buzz := 0.0
 var rev_charge := 0.0
+# visual-only helpers (VisualFx): pooled particle bursts, grounded pickup shadows, camera apex framing
+var burst_pool: Array[CPUParticles3D] = []
+var burst_i := 0
+var pickup_shadow_mm: MultiMesh
+var cam_lat := 0.0
 # test hook: fixed camera [track fraction, lateral offset, height, look-ahead fraction]
 var test_view := []
 
@@ -93,6 +98,7 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 	_pickups()
 	_hazards()
 	_skid_setup()
+	burst_pool = VisualFx.create_burst_pool(self, 14)
 	var order := []
 	if mode == "trial":
 		order = [char_index]
@@ -120,6 +126,7 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 		k.off_t = randf_range(1.0, 3.0)
 		add_child(k)
 		karts.append(k)
+		k.model.apply_track_theme(String(track.def["theme"]), int(Game.setting("quality")))
 		var night: bool = float(track.theme.get("stars", 0.0)) > 0.0 or track.def["theme"] == "cave"
 		if night:
 			k.model.add_beams()
@@ -220,7 +227,7 @@ func _pickups() -> void:
 				q.rotation.y = face * PI * 0.5
 				q.position = Vector3(sin(face * PI * 0.5), 0, cos(face * PI * 0.5)) * 0.67
 				n.add_child(q)
-			boxes.append({"n": n, "x": p.x, "y": p.y, "z": p.z, "t": 0.0})
+			boxes.append({"n": n, "x": p.x, "y": p.y, "z": p.z, "t": 0.0, "gy": track.pos_at(i, l * w, 0.058).y})
 	var pm := track.pad_material()
 	pm.render_priority = 2
 	for pd in TrackData.TRACKS[track_index]["pads"]:
@@ -240,7 +247,7 @@ func _pickups() -> void:
 			var i := track.idx_at(fg[0] + k * 0.006)
 			var l: float = lerp(float(fg[1]), float(fg[2]), k / 5.0)
 			var p := track.pos_at(i, l, 0.95)
-			fruits.append({"x": p.x, "y": p.y, "z": p.z, "ox": p.x, "oz": p.z, "a": true, "t": 0.0, "ph": randf() * TAU})
+			fruits.append({"x": p.x, "y": p.y, "z": p.z, "ox": p.x, "oz": p.z, "a": true, "t": 0.0, "ph": randf() * TAU, "gy": track.pos_at(i, l, 0.058).y})
 	var fmesh := track.merge([
 		[KartModel.sph(0.35, 14, 8), Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.12, 1.0)), Vector3.ZERO), 0],
 		[KartModel.cyl(0.001, 0.11, 0.3, 6), Transform3D(Basis.from_euler(Vector3(0, 0, 0.42)), Vector3(0.05, 0.42, 0)), 1],
@@ -253,6 +260,10 @@ func _pickups() -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = fruit_mm
 	add_child(mmi)
+	# grounded soft contact shadows for every floating pickup (boxes first, then fruit) in one draw call
+	var psh := VisualFx.make_contact_multimesh(boxes.size() + fruits.size(), 1.65)
+	pickup_shadow_mm = psh.multimesh
+	add_child(psh)
 
 func _fruit_mat() -> Material:
 	var sh := Shader.new()
@@ -289,7 +300,7 @@ func _physics_process(dt: float) -> void:
 			if hn < 4 and mode != "trial":
 				Game.data["hint_n"] = hn + 1
 				Game.save_data()
-				hud.hint("Ține DRIFT în viraj și apasă TURBO când bara se umple (zona roșie = PERFECT). În aer apasă DRIFT pentru ACROBAȚIE!" if hn % 2 == 0 else "Stai în spatele unui rival pentru TURBO ASPIRAȚIE! Fructele cresc viteza și la 10 fac armele SUPER.")
+				hud.hint("Ține DRIFT în viraj și apasă TURBO când bara se umple (zona mov = PERFECT). În aer apasă DRIFT pentru ACROBAȚIE!" if hn % 2 == 0 else "Stai în spatele unui rival pentru TURBO ASPIRAȚIE! Fructele cresc viteza și la 10 fac armele SUPER.")
 			# turbo start: progressive rev sweet-spot gives SUPER START, holding drift gives START TURBO
 			if rev_charge >= 0.65 and rev_charge <= 0.96:
 				player.give_boost(1.2, 3)
@@ -353,17 +364,25 @@ func _process(dt: float) -> void:
 		k.update_visual(dt, t, track)
 	if ghost_kart:
 		ghost_kart.update_visual(dt, t, track)
-	for b in boxes:
+	var nb := boxes.size()
+	for bi in nb:
+		var b: Dictionary = boxes[bi]
 		var n: Node3D = b["n"]
 		n.rotation.y += dt * 1.4
 		n.rotation.x = sin(t * 1.3 + b["x"]) * 0.2
-		n.position.y = b["y"] + sin(t * 2.0 + b["z"]) * 0.15
+		var bob: float = sin(t * 2.0 + b["z"])
+		n.position.y = b["y"] + bob * 0.15
 		if n.scale.x < 1.0:
 			n.scale = n.scale.lerp(Vector3.ONE, 1.0 - exp(-6.5 * dt))
+		if pickup_shadow_mm:
+			var bs: float = n.scale.x * (0.92 - bob * 0.08) if n.visible else 0.0
+			pickup_shadow_mm.set_instance_transform(bi, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * bs), Vector3(b["x"], b["gy"], b["z"])))
 	for i in fruits.size():
 		var f: Dictionary = fruits[i]
 		var sc := 1.0 if f["a"] else 0.0
 		fruit_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, t * 2.0 + f["ph"]).scaled(Vector3.ONE * sc), Vector3(f["x"], f["y"] + sin(t * 3.0 + f["ph"]) * 0.12, f["z"])))
+		if pickup_shadow_mm:
+			pickup_shadow_mm.set_instance_transform(nb + i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (0.5 * sc)), Vector3(f["x"], f["gy"], f["z"])))
 	_update_fx(dt)
 	if state == "podium":
 		_podium_cam(dt)
@@ -697,6 +716,10 @@ func _hazards() -> void:
 					d["r"] = 0.85
 				root.add_child(m)
 				d["m"] = m
+				var r_sh := VisualFx.make_contact_disc(float(d["r"]) * 2.1, float(d["r"]) * 2.1)
+				r_sh.position = Vector3(0, 0.05, 0)
+				root.add_child(r_sh)
+				d["sh"] = r_sh
 		hazards.append(d)
 
 func _update_hazards(dt: float) -> void:
@@ -729,6 +752,9 @@ func _update_hazards(dt: float) -> void:
 				var m: MeshInstance3D = d["m"]
 				m.position = Vector3(x, d["r"], 0)
 				m.rotation.z = -x / d["r"]
+				if d.has("sh"):
+					var r_sh: MeshInstance3D = d["sh"]
+					r_sh.position.x = x
 				hit_pos = d["base"] + d["right"] * x + Vector3(0, d["r"], 0)
 				hit_r = d["r"] + 1.0
 		if hit_r <= 0.0:
@@ -749,6 +775,7 @@ func _weather() -> void:
 	var gl_c := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	var p := CPUParticles3D.new()
 	p.amount = 140 if th == "aurora" else (75 if th == "ice" else (65 if falling else 46))
+	p.amount = maxi(16, int(round(float(p.amount) * VisualFx.particle_scale(int(Game.setting("quality"))))))
 	p.lifetime = 5.6
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	p.emission_box_extents = Vector3(22, 6, 22)
@@ -1124,6 +1151,9 @@ func use_item(k: Kart) -> void:
 			cork.material_override = KartModel.m(Color(0.6, 0.4, 0.2), 0.8)
 			cork.position.y = 1.2
 			n.add_child(cork)
+			var m_sh := VisualFx.make_contact_disc(1.65, 1.65)
+			m_sh.position.y = 0.045
+			n.add_child(m_sh)
 			var p := Vector3(k.px - fx_ * 2.6, k.py, k.pz - fz * 2.6)
 			n.position = p
 			add_child(n)
@@ -1213,6 +1243,10 @@ func kart_event(k: Kart, ev: String) -> void:
 		return
 	if not k.is_player or hud == null:
 		return
+	if ev == "boost_jolt":
+		# brief, restrained camera kick on turbo ignition (zeroed in _camera when screen shake is off)
+		shake = maxf(shake, 0.11)
+		return
 	match ev:
 		"perfect":
 			hud.pop("PERFECT!" if k.slide_perf < 3 else "PERFECT x3!", Color.html("ffcf3a") if k.slide_perf < 3 else Color.html("6fd8ff"))
@@ -1277,6 +1311,9 @@ func _crate_tnt() -> Node3D:
 		lb.position = Vector3(sin(face * PI * 0.5), 0, cos(face * PI * 0.5)) * 0.58 + Vector3(0, 0.55, 0)
 		lb.no_depth_test = false
 		n.add_child(lb)
+	var m_sh := VisualFx.make_contact_disc(1.9, 1.9)
+	m_sh.position.y = 0.045
+	n.add_child(m_sh)
 	return n
 
 func hit_kart(k: Kart, src) -> void:
@@ -1399,39 +1436,9 @@ func _update_weapons(dt: float) -> void:
 			mines.remove_at(i)
 
 # ---------------------------------------------------------------- effects
-static var _burst_mesh: BoxMesh
-
+## pooled one-shot particle burst (VisualFx ring buffer; count capped by the quality preset)
 func _burst(p: Vector3, cols: Array, n: int, spd: float) -> void:
-	if _burst_mesh == null:
-		_burst_mesh = KartModel.box(0.14, 0.14, 0.14)
-		var mt := StandardMaterial3D.new()
-		mt.vertex_color_use_as_albedo = true
-		mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_burst_mesh.material = mt
-	var cp := CPUParticles3D.new()
-	cp.one_shot = true
-	cp.amount = n
-	cp.lifetime = 0.9
-	cp.explosiveness = 1.0
-	cp.mesh = _burst_mesh
-	cp.direction = Vector3.UP
-	cp.spread = 80.0
-	cp.initial_velocity_min = spd * 0.4
-	cp.initial_velocity_max = spd
-	cp.gravity = Vector3(0, -22, 0)
-	cp.angular_velocity_min = -400
-	cp.angular_velocity_max = 400
-	var gr := Gradient.new()
-	gr.colors = PackedColorArray(cols)
-	var offs := PackedFloat32Array()
-	for i in cols.size():
-		offs.append(float(i) / max(1, cols.size() - 1))
-	gr.offsets = offs
-	cp.color_initial_ramp = gr
-	cp.position = p
-	add_child(cp)
-	cp.emitting = true
-	fx.append({"n": cp, "t": 1.2})
+	burst_i = VisualFx.emit_burst(burst_pool, burst_i, p, cols, n, spd, int(Game.setting("quality")))
 
 func _flash(p: Vector3) -> void:
 	var mi := MeshInstance3D.new()
@@ -1505,7 +1512,16 @@ func _camera(dt: float) -> void:
 		dist += k * 6.0
 		hh += k * 3.0
 	var tgt := Vector3(player.px - sin(cam_yaw) * dist, cam_y + hh, player.pz - cos(cam_yaw) * dist)
+	# cornering apex framing: drift the camera slightly to the outside of the bend so the inside line opens up
+	var turn_bias: float = 0.0
+	if player.spin <= 0.0:
+		turn_bias = (float(player.dr) * 0.42 + player.steer_vis * 0.24) * clampf(player.s / Kart.BASE_TOP, 0.0, 1.0)
+	cam_lat = lerpf(cam_lat, turn_bias, 1.0 - exp(-4.5 * dt))
+	tgt += Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)) * (cam_lat * 0.55)
 	cam_pos = cam_pos.lerp(tgt, 1.0 - exp(-9.5 * dt))
+	# comfort option: "Tremur cameră" off removes every impact / kerb / boost shake
+	if Game.setting("screen_shake") == false:
+		shake = 0.0
 	var sh := shake * shake * 0.42
 	shake = maxf(0.0, shake - dt * 1.45)
 	var shake_off := Vector3(
@@ -1534,6 +1550,16 @@ func cleanup() -> void:
 	Sfx.set_skid(false)
 	Sfx.set_rumble(0.0)
 	Sfx.set_scrape(0.0)
+
+## re-applies quality-dependent visual budgets (particle counts, vignette) after a live settings change
+func refresh_quality() -> void:
+	var q := int(Game.setting("quality"))
+	var th := String(track.def["theme"])
+	for kv in karts:
+		var k: Kart = kv
+		k.model.apply_track_theme(th, q)
+	if hud:
+		hud.apply_quality()
 
 # ---------------------------------------------------------------- driving feedback
 ## continuous cues for the player: kerb rumble (sound, haptic ticks, chassis chatter) and border scraping
