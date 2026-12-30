@@ -123,10 +123,18 @@ func _run_ci_flow() -> void:
 	bad_ui = _find_lowercase_ui(screen)
 	if not _ci_assert(bad_ui == "", "Non-uppercase UI on tracks screen: " + bad_ui):
 		return
-	# 2. Track screen: verify selecting a track does NOT auto-start, and 'ÎNAINTE' button exists
+	# 2. Track screen: verify scroll bar, touch-pass track buttons, scrolling down, and 'ÎNAINTE' button
+	var track_scroll: ScrollContainer = screen.find_child("TrackScroll", true, false) as ScrollContainer
+	var b_scroll_dn: Button = screen.find_child("ScrollDown", true, false) as Button
 	var b_track := _find_button(screen, TrackData.TRACKS[4]["name"])
 	var b_track_next := _find_button(screen, "ÎNAINTE")
-	if not _ci_assert(b_track != null and b_track_next != null, "Track button or track 'ÎNAINTE' button missing"):
+	if not _ci_assert(track_scroll != null and b_scroll_dn != null and b_track != null and b_track_next != null, "Track scroll, scroll buttons, track button, or 'ÎNAINTE' button missing"):
+		return
+	if not _ci_assert(track_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_ALWAYS and track_scroll.get_v_scroll_bar().custom_minimum_size.x >= 28.0 and b_track.mouse_filter == Control.MOUSE_FILTER_PASS, "Track scroll container or button mouse_filter not touch-scrollable"):
+		return
+	b_scroll_dn.pressed.emit()
+	await get_tree().create_timer(0.24).timeout
+	if not _ci_assert(track_scroll.scroll_vertical > 0, "Track list did not scroll down when pressing ScrollDown (scroll_vertical=%d)" % track_scroll.scroll_vertical):
 		return
 	b_track.pressed.emit()
 	await get_tree().process_frame
@@ -144,6 +152,47 @@ func _run_ci_flow() -> void:
 	Engine.time_scale = 1.0
 	if not _ci_assert(race.state == "race" and race.race_t > 1.0 and race.player.s > 5.0, "Race did not progress past countdown or player did not move (state=%s t=%.2f s=%.2f)" % [race.state, race.race_t, race.player.s]):
 		return
+	# Verify touch DRIFT button releases cleanly and works repeatedly across multiple drifts
+	race.autopilot = false
+	var tc: TouchControls = race.touch
+	tc._layout()
+	var drift_pos: Vector2 = tc.buttons["drift"]["c"]
+	for attempt in 3:
+		race.player.grounded = true
+		race.player.s = 26.0
+		race.player.dr = 0
+		race.player.spin = 0.0
+		tc.steer = 0.85
+		var ev_dn := InputEventScreenTouch.new()
+		ev_dn.index = 0
+		ev_dn.pressed = true
+		ev_dn.position = drift_pos
+		tc._input(ev_dn)
+		if not _ci_assert(tc.drift == true, "Touch DRIFT press #%d did not set drift=true" % (attempt + 1)):
+			return
+		race.player.step(0.016, race._player_ctl(), race.track)
+		if not _ci_assert(race.player.dr == 1 and race.player.dlock == true, "Kart failed to enter drift on touch press #%d (dr=%d dlock=%s)" % [attempt + 1, race.player.dr, str(race.player.dlock)]):
+			return
+		# Slight finger wiggle inside hysteresis radius must keep DRIFT active
+		var ev_drag := InputEventScreenDrag.new()
+		ev_drag.index = 0
+		ev_drag.position = drift_pos + Vector2(18.0, -14.0)
+		tc._input(ev_drag)
+		if not _ci_assert(tc.drift == true, "Small thumb drag inside hysteresis dropped DRIFT on attempt #%d" % (attempt + 1)):
+			return
+		var ev_up := InputEventScreenTouch.new()
+		ev_up.index = 0
+		ev_up.pressed = false
+		ev_up.position = drift_pos
+		tc._input(ev_up)
+		if not _ci_assert(tc.drift == false, "Touch DRIFT release #%d left drift stuck true!" % (attempt + 1)):
+			return
+		# Advance past release grace (0.2s) and confirm drift ends and dlock resets for the next drift
+		for _rf in 18:
+			race.player.step(0.02, race._player_ctl(), race.track)
+		if not _ci_assert(race.player.dr == 0 and race.player.dlock == false, "Kart did not unlock drift after release #%d (dr=%d dlock=%s)" % [attempt + 1, race.player.dr, str(race.player.dlock)]):
+			return
+	race.autopilot = true
 	# Trigger boost, slipstream drafting, aerial trick, and item use to exercise FX & HUD refresh
 	race.player.give_boost(0.8, 2)
 	race.player.draft_t = 0.95
@@ -629,31 +678,49 @@ func _style_select(b: Button, col: Color, selected: bool) -> void:
 func show_tracks() -> void:
 	_clear()
 	_shade(0.45)
+	var vp := get_viewport().get_visible_rect().size
 	var v := _center_box(10)
-	var h := UiKit.label("CONTRA CRONOMETRU" if pending_mode == "trial" else "ALEGE PISTA", 50, Color.html("ffcf3a"), 14)
+	var h := UiKit.label("CONTRA CRONOMETRU" if pending_mode == "trial" else "ALEGE PISTA", 48, Color.html("ffcf3a"), 14)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
 	var sel_idx: int = clampi(int(Game.sel.get("track", 0)), 0, TrackData.TRACKS.size() - 1)
 	Game.sel["track"] = sel_idx
-	var sel_l := UiKit.label("", 26, Color.WHITE, 8)
+	var sel_l := UiKit.label("", 25, Color.WHITE, 8)
 	sel_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(sel_l)
+	var list_w := clampf(vp.x - 130.0, 820.0, 1140.0)
+	var list_h := clampf(vp.y - (360.0 if pending_mode != "trial" else 300.0), 260.0, 380.0)
+	var list_row := HBoxContainer.new()
+	list_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	list_row.add_theme_constant_override("separation", 10)
+	v.add_child(list_row)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(1180, 265)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	v.add_child(scroll)
+	scroll.name = "TrackScroll"
+	scroll.custom_minimum_size = Vector2(list_w, list_h)
+	UiKit.style_scrollbar(scroll, 30.0)
+	list_row.add_child(scroll)
+	var pad := MarginContainer.new()
+	pad.mouse_filter = Control.MOUSE_FILTER_PASS
+	pad.add_theme_constant_override("margin_left", 4)
+	pad.add_theme_constant_override("margin_right", 14)
+	pad.add_theme_constant_override("margin_top", 4)
+	pad.add_theme_constant_override("margin_bottom", 10)
+	scroll.add_child(pad)
 	var grid := GridContainer.new()
 	grid.columns = 3
+	grid.mouse_filter = Control.MOUSE_FILTER_PASS
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 10)
-	scroll.add_child(grid)
+	pad.add_child(grid)
+	# Reserve room for padding + 30px vertical scrollbar so buttons never crowd or cover the scrollbar.
+	var btn_w := floorf((list_w - 78.0) / 3.0)
 	var cols := ["ff8a1f", "2f9e44", "e5392b", "2f7de0", "c8643c", "8e44c4", "1f8ab8", "c8541a", "4a5ad0", "4a7a2a", "b8903a", "e05a9a", "6a3aa0", "2a9a5a", "e5392b", "e8742a", "2a8ab0", "e04a8a"]
 	var tbtns: Array[Button] = []
 	var upd_sel := func():
 		var ti: int = clampi(int(Game.sel["track"]), 0, TrackData.TRACKS.size() - 1)
 		var td_sel: Dictionary = TrackData.TRACKS[ti]
 		var best_t: float = Game.data["best"].get(str(ti), 0.0)
-		sel_l.text = UiKit.up("PISTĂ SELECTATĂ: %s%s" % [td_sel["name"], (" · RECORD " + Game.fmt_time(best_t)) if pending_mode == "trial" else ""])
+		sel_l.text = UiKit.up("PISTĂ SELECTATĂ (%d/%d): %s%s" % [ti + 1, TrackData.TRACKS.size(), td_sel["name"], (" · RECORD " + Game.fmt_time(best_t)) if pending_mode == "trial" else ""])
 		for j in tbtns.size():
 			_style_select(tbtns[j], Color.html(cols[j % cols.size()]), j == ti)
 	for i in TrackData.TRACKS.size():
@@ -662,14 +729,46 @@ func show_tracks() -> void:
 		var txt: String = UiKit.up(String(td["name"]))
 		if pending_mode == "trial":
 			txt += "\nRECORD " + Game.fmt_time(best)
-		var b := UiKit.button(txt, Color.html(cols[i % cols.size()]), 20, 380)
-		b.custom_minimum_size = Vector2(385, 76 if pending_mode == "trial" else 60)
+		var b := UiKit.button(txt, Color.html(cols[i % cols.size()]), 19, btn_w)
+		b.custom_minimum_size = Vector2(btn_w, 76 if pending_mode == "trial" else 62)
+		# MOUSE_FILTER_PASS lets touch-drag swipe gestures pass up to ScrollContainer instead of being blocked by buttons.
+		b.mouse_filter = Control.MOUSE_FILTER_PASS
+		b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 		b.pressed.connect(func():
 			Game.sel["track"] = i
 			upd_sel.call())
 		grid.add_child(b)
 		tbtns.append(b)
+	# Dedicated touch-friendly up/down quick-scroll buttons alongside the scrollbar
+	var sctrl := VBoxContainer.new()
+	sctrl.alignment = BoxContainer.ALIGNMENT_CENTER
+	sctrl.add_theme_constant_override("separation", 14)
+	list_row.add_child(sctrl)
+	var btn_up := UiKit.button("▲", Color.html("367088"), 30, 66)
+	btn_up.name = "ScrollUp"
+	btn_up.custom_minimum_size = Vector2(66, 92)
+	var btn_dn := UiKit.button("▼", Color.html("ff8a1f"), 30, 66)
+	btn_dn.name = "ScrollDown"
+	btn_dn.custom_minimum_size = Vector2(66, 92)
+	var vbar := scroll.get_v_scroll_bar()
+	var sync_scroll_btns := func():
+		var max_v: float = maxf(0.0, vbar.max_value - vbar.page)
+		btn_up.disabled = scroll.scroll_vertical <= 2
+		btn_dn.disabled = max_v > 0.0 and float(scroll.scroll_vertical) >= max_v - 2.0
+	var step_scroll := func(delta: int):
+		var max_v: int = maxi(0, int(vbar.max_value - vbar.page))
+		var target := clampi(scroll.scroll_vertical + delta, 0, max_v)
+		var tw := create_tween()
+		tw.tween_property(scroll, "scroll_vertical", target, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_callback(sync_scroll_btns)
+	btn_up.pressed.connect(func(): step_scroll.call(-160))
+	btn_dn.pressed.connect(func(): step_scroll.call(160))
+	vbar.value_changed.connect(func(_val: float): sync_scroll_btns.call())
+	vbar.changed.connect(sync_scroll_btns)
+	sctrl.add_child(btn_up)
+	sctrl.add_child(btn_dn)
 	upd_sel.call()
+	call_deferred("_sync_track_scroll", scroll, tbtns[sel_idx], sync_scroll_btns)
 	if pending_mode != "trial":
 		_diff_row(v)
 	var nav := HBoxContainer.new()
@@ -683,6 +782,11 @@ func show_tracks() -> void:
 	nxt.pressed.connect(func(): start_race(pending_mode, clampi(int(Game.sel["track"]), 0, TrackData.TRACKS.size() - 1)))
 	nav.add_child(nxt)
 	nxt.grab_focus()
+
+func _sync_track_scroll(scroll: ScrollContainer, target_btn: Control, sync_cb: Callable) -> void:
+	if is_instance_valid(scroll) and is_instance_valid(target_btn):
+		scroll.ensure_control_visible(target_btn)
+		sync_cb.call()
 
 func show_cups() -> void:
 	_clear()
@@ -749,13 +853,14 @@ func show_cups() -> void:
 func show_settings() -> void:
 	_clear()
 	_shade(0.5)
-	var v := _center_box(12)
-	var h := UiKit.label("SETĂRI", 56, Color.html("ffcf3a"), 14)
+	var v := _center_box(8)
+	var h := UiKit.label("SETĂRI", 48, Color.html("ffcf3a"), 14)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
 	var opts := [["music", "MUZICĂ"], ["sfx", "EFECTE SONORE"], ["auto_gas", "ACCELERARE AUTOMATĂ"], ["vibrate", "VIBRAȚII"], ["screen_shake", "TREMUR CAMERĂ"]]
 	for o in opts:
-		var b := UiKit.button("", Color.html("2f7de0"), 24, 460)
+		var b := UiKit.button("", Color.html("2f7de0"), 22, 460)
+		b.custom_minimum_size = Vector2(460, 50)
 		var upd := func(): b.text = UiKit.up("%s: %s" % [o[1], "DA" if Game.setting(o[0]) else "NU"])
 		upd.call()
 		b.pressed.connect(func():
@@ -763,7 +868,8 @@ func show_settings() -> void:
 			upd.call()
 			Sfx.refresh_music())
 		v.add_child(b)
-	var sm := UiKit.button("", Color.html("ff8a1f"), 24, 460)
+	var sm := UiKit.button("", Color.html("ff8a1f"), 22, 460)
+	sm.custom_minimum_size = Vector2(460, 50)
 	var sm_upd := func(): sm.text = UiKit.up("DIRECȚIE: %s" % ("ÎNCLINARE TELEFON" if Game.setting("steer_mode") == "tilt" else "JOYSTICK"))
 	sm_upd.call()
 	sm.pressed.connect(func():
@@ -775,14 +881,16 @@ func show_settings() -> void:
 	row.add_theme_constant_override("separation", 10)
 	v.add_child(row)
 	var sens_n := ["MICĂ", "MEDIE", "MARE"]
-	var sb := UiKit.button("", Color.html("ff8a1f"), 20, 225)
+	var sb := UiKit.button("", Color.html("ff8a1f"), 19, 225)
+	sb.custom_minimum_size = Vector2(225, 50)
 	var sb_upd := func(): sb.text = UiKit.up("SENSIBILITATE: %s" % sens_n[int(Game.setting("tilt_sens"))])
 	sb_upd.call()
 	sb.pressed.connect(func():
 		Game.set_setting("tilt_sens", (int(Game.setting("tilt_sens")) + 1) % 3)
 		sb_upd.call())
 	row.add_child(sb)
-	var ib := UiKit.button("", Color.html("ff8a1f"), 20, 225)
+	var ib := UiKit.button("", Color.html("ff8a1f"), 19, 225)
+	ib.custom_minimum_size = Vector2(225, 50)
 	var ib_upd := func(): ib.text = UiKit.up("INVERSAT: %s" % ("DA" if Game.setting("tilt_invert") else "NU"))
 	ib_upd.call()
 	ib.pressed.connect(func():
@@ -790,15 +898,17 @@ func show_settings() -> void:
 		ib_upd.call())
 	row.add_child(ib)
 	var qn: Array = VisualFx.QUALITY_NAMES
-	var qb := UiKit.button(qn[clampi(int(Game.setting("quality")), 0, 3)], Color.html("8e44c4"), 23, 460)
-	var note := UiKit.label("", 20, Color.html("ffcf3a"), 6, false)
+	var qb := UiKit.button(qn[clampi(int(Game.setting("quality")), 0, 3)], Color.html("8e44c4"), 21, 460)
+	qb.custom_minimum_size = Vector2(460, 50)
+	var note := UiKit.label("", 18, Color.html("ffcf3a"), 6, false)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	qb.pressed.connect(func():
 		note.text = UiKit.up(_cycle_quality())
 		qb.text = UiKit.up(String(qn[clampi(int(Game.setting("quality")), 0, 3)])))
 	v.add_child(qb)
 	v.add_child(note)
-	var back := UiKit.button("ÎNAPOI", Color.html("4a5a6a"), 26, 180)
+	var back := UiKit.button("ÎNAPOI", Color.html("4a5a6a"), 24, 180)
+	back.custom_minimum_size = Vector2(180, 52)
 	back.pressed.connect(show_title)
 	v.add_child(back)
 	back.grab_focus()

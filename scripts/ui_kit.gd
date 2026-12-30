@@ -96,6 +96,43 @@ static func panel(color := Color(0.03, 0.1, 0.16, 0.78), radius := 20) -> PanelC
 	p.add_theme_stylebox_override("panel", sb)
 	return p
 
+## Styles a ScrollContainer's vertical scrollbar to be wide, high-contrast, and easy to drag on touchscreens.
+static func style_scrollbar(sc: ScrollContainer, bar_w := 30.0) -> void:
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	sc.scroll_deadzone = 12
+	sc.follow_focus = true
+	var vbar := sc.get_v_scroll_bar()
+	vbar.custom_minimum_size = Vector2(bar_w, 0)
+	vbar.mouse_filter = Control.MOUSE_FILTER_STOP
+	var rail := StyleBoxFlat.new()
+	rail.bg_color = Color(0.03, 0.08, 0.16, 0.88)
+	rail.set_corner_radius_all(14)
+	rail.set_border_width_all(2)
+	rail.border_color = Color(1.0, 0.84, 0.32, 0.55)
+	rail.content_margin_left = 4
+	rail.content_margin_right = 4
+	rail.content_margin_top = 4
+	rail.content_margin_bottom = 4
+	vbar.add_theme_stylebox_override("scroll", rail)
+	vbar.add_theme_stylebox_override("scroll_focus", rail)
+	var states := {
+		"grabber": [Color.html("ffae24"), Color.html("5a2a04")],
+		"grabber_highlight": [Color.html("ffd24a"), Color.html("5a2a04")],
+		"grabber_pressed": [Color.html("ff8a1f"), Color.html("fff0a0")],
+	}
+	for st in states:
+		var gb := StyleBoxFlat.new()
+		gb.bg_color = states[st][0]
+		gb.set_corner_radius_all(11)
+		gb.set_border_width_all(2)
+		gb.border_color = states[st][1]
+		gb.content_margin_left = 10
+		gb.content_margin_right = 10
+		gb.content_margin_top = 18
+		gb.content_margin_bottom = 18
+		vbar.add_theme_stylebox_override(st, gb)
+
 ## draws a vibrant 2D CNK Wumpa fruit icon centred at c with radius r
 static func draw_wumpa(ci: CanvasItem, c: Vector2, r: float) -> void:
 	ci.draw_circle(c, r * 1.08, Color.html("3a1204"))
