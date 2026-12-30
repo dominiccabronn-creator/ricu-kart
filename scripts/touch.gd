@@ -193,7 +193,7 @@ func _draw() -> void:
 			draw_line(c, c + Vector2(cos(ang), sin(ang)) * r, Color(1, 1, 1, 0.6), 4.0 * u, true)
 		draw_circle(c + Vector2(sin(a), -cos(a)) * r, 5.5 * u, Color.html("ffcf3a"))
 		if not tilt_ok:
-			_text(c + Vector2(0, -r - 14 * u), "fără senzor de înclinare", 16.0 * u)
+			_text(c + Vector2(0, -r - 14 * u), "FĂRĂ SENZOR DE ÎNCLINARE", 16.0 * u)
 	else:
 		var r := _stick_radius()
 		draw_circle(stick_origin, r + 4.0 * u, Color(0.03, 0.06, 0.12, 0.36))
@@ -222,7 +222,8 @@ func _draw() -> void:
 		_text(c + Vector2(0, rad * 0.1), b["label"], rad * 0.35)
 
 func _text(c: Vector2, s: String, size: float) -> void:
+	var ut := UiKit.up(s)
 	var fs := int(size)
-	var w := UiKit.title_font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	draw_string_outline(UiKit.title_font, c + Vector2(-w / 2.0, fs * 0.35), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color(0, 0, 0, 0.55))
-	draw_string(UiKit.title_font, c + Vector2(-w / 2.0, fs * 0.35), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+	var w := UiKit.title_font.get_string_size(ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	draw_string_outline(UiKit.title_font, c + Vector2(-w / 2.0, fs * 0.35), ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color(0, 0, 0, 0.55))
+	draw_string(UiKit.title_font, c + Vector2(-w / 2.0, fs * 0.35), ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)

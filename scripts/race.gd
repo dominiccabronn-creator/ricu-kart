@@ -7,7 +7,7 @@ signal pause_requested
 
 const ITEMS := ["racheta", "bomba", "tnt", "turbo", "scut", "spirit", "ceas", "sfera", "potiune"]
 const IW := [[1, 2, 3, 1, 3, 0, 0, 0, 3], [3, 3, 2, 2, 1, 0, 1, 1, 2], [4, 2, 0, 3, 1, 1, 1, 2, 0]]
-const ITEM_NAMES := {"racheta": "Rachetă", "bomba": "Bombă", "tnt": "Ladă TNT", "turbo": "Turbo", "scut": "Scut", "spirit": "Spiritul frunzei", "ceas": "Ceasul", "sfera": "Sfera", "potiune": "Poțiune"}
+const ITEM_NAMES := {"racheta": "RACHETĂ", "bomba": "BOMBĂ", "tnt": "LADĂ TNT", "turbo": "TURBO", "scut": "SCUT", "spirit": "SPIRITUL FRUNZEI", "ceas": "CEASUL", "sfera": "SFERA", "potiune": "POȚIUNE"}
 
 const FRUIT_SHADER := """
 shader_type spatial;
@@ -300,7 +300,7 @@ func _physics_process(dt: float) -> void:
 			if hn < 4 and mode != "trial":
 				Game.data["hint_n"] = hn + 1
 				Game.save_data()
-				hud.hint("Ține DRIFT în viraj și apasă TURBO când bara se umple (zona mov = PERFECT). În aer apasă DRIFT pentru ACROBAȚIE!" if hn % 2 == 0 else "Stai în spatele unui rival pentru TURBO ASPIRAȚIE! Fructele cresc viteza și la 10 fac armele SUPER.")
+				hud.hint("ȚINE DRIFT ÎN VIRAJ ȘI APASĂ TURBO CÂND BARA SE UMPLE (ZONA MOV = PERFECT). ÎN AER APASĂ DRIFT PENTRU ACROBAȚIE!" if hn % 2 == 0 else "STAI ÎN SPATELE UNUI RIVAL PENTRU TURBO ASPIRAȚIE! FRUCTELE CRESC VITEZA ȘI LA 10 FAC ARMELE SUPER.")
 			# turbo start: progressive rev sweet-spot gives SUPER START, holding drift gives START TURBO
 			if rev_charge >= 0.65 and rev_charge <= 0.96:
 				player.give_boost(1.2, 3)
@@ -561,7 +561,7 @@ func _respawn(k: Kart) -> void:
 	k.invuln = 1.5
 	k.prog = k.lap * track.N + i
 	if k.is_player:
-		hud.toast("Hopa! Înapoi pe pistă")
+		hud.toast("HOPA! ÎNAPOI PE PISTĂ")
 		Sfx.play("drop")
 		shake = 0.3
 		_snap_cam()
@@ -923,7 +923,7 @@ func on_lap(k: Kart) -> void:
 			Sfx.set_music_pitch(1.06)
 			hud.pop("ULTIMUL TUR!", Color(1.0, 0.82, 0.24), 1.2)
 		else:
-			hud.toast("Tur %d/%d" % [k.lap + 1, laps])
+			hud.toast("TUR %d/%d" % [k.lap + 1, laps])
 
 ## final order: finished karts by time, the rest by an estimate from their remaining distance
 func _final_rows() -> Array:
@@ -1087,12 +1087,12 @@ func use_item(k: Kart) -> void:
 					o.slow = 6.0 if juiced else 4.0
 					o.lose_boost()
 					if o.is_player:
-						hud.toast("%s a oprit timpul!" % k.ch["name"])
+						hud.toast("%s A OPRIT TIMPUL!" % k.ch["name"])
 						hud.tint(Color(0.3, 0.5, 1.0, 0.22), o.slow)
 						Game.vibrate(80)
 			Sfx.play("shield", -2.0, 0.5)
 			if k.is_player:
-				hud.toast("Ceasul încetinește pe toată lumea!")
+				hud.toast("CEASUL ÎNCETINEȘTE PE TOATĂ LUMEA!")
 		"sfera":
 			var n := Node3D.new()
 			var orb := MeshInstance3D.new()
@@ -1164,7 +1164,7 @@ func use_item(k: Kart) -> void:
 			k.give_boost(2.5, 3)
 			if k.is_player:
 				Sfx.play("shield", 0.0, 0.8)
-				hud.toast("Spiritul frunzei!")
+				hud.toast("SPIRITUL FRUNZEI!")
 		"tnt":
 			var n := _crate_tnt()
 			var p := Vector3(k.px - fx_ * 2.6, k.py, k.pz - fz * 2.6)
@@ -1249,10 +1249,10 @@ func kart_event(k: Kart, ev: String) -> void:
 		return
 	match ev:
 		"perfect":
-			hud.pop("PERFECT!" if k.slide_perf < 3 else "PERFECT x3!", Color.html("ffcf3a") if k.slide_perf < 3 else Color.html("6fd8ff"))
+			hud.pop("PERFECT!" if k.slide_perf < 3 else "PERFECT X3!", Color.html("ffcf3a") if k.slide_perf < 3 else Color.html("6fd8ff"))
 			Game.vibrate(35)
 		"boost":
-			hud.pop(["TURBO", "TURBO x2", "TURBO x3"][clamp(k.slide_n - 1, 0, 2)], Color.html("ff8a1f"), 0.7)
+			hud.pop(["TURBO", "TURBO X2", "TURBO X3"][clamp(k.slide_n - 1, 0, 2)], Color.html("ff8a1f"), 0.7)
 			Game.vibrate(20)
 		"early":
 			hud.pop("PREA DEVREME", Color(0.8, 0.8, 0.85), 0.8)
@@ -1340,9 +1340,9 @@ func hit_kart(k: Kart, src) -> void:
 		shake = 0.5
 		Game.vibrate(180)
 		if src is Kart and not src.is_player:
-			hud.toast("%s te-a lovit!" % src.ch["name"])
+			hud.toast("%s TE-A LOVIT!" % src.ch["name"])
 	elif src is Kart and src.is_player:
-		hud.toast("L-ai lovit pe %s!" % k.ch["name"])
+		hud.toast("L-AI LOVIT PE %s!" % k.ch["name"])
 
 func _explode(p: Vector3, r: float, owner) -> void:
 	_flash(p)

@@ -1937,7 +1937,7 @@ func _arch(i: int, color: String, text: String) -> void:
 	arch.add_child(crown)
 	for f in [1.0, -1.0]:
 		var lb := Label3D.new()
-		lb.text = text
+		lb.text = UiKit.up(text)
 		lb.font = Game.title_font
 		lb.font_size = 110
 		lb.outline_size = 22

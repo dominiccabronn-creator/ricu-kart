@@ -9,10 +9,15 @@ static func fonts() -> void:
 		title_font = Game.title_font
 		body_font = load("res://assets/fonts/Nunito.ttf")
 
+## Converts any UI string to uppercase including Romanian diacritics (Ă, Â, Î, Ș, Ț).
+static func up(text: String) -> String:
+	return text.to_upper().replace("ă", "Ă").replace("â", "Â").replace("î", "Î").replace("ș", "Ș").replace("ț", "Ț").replace("ş", "Ş").replace("ţ", "Ţ")
+
 static func label(text: String, size: int, color := Color.WHITE, outline := 10, title := true) -> Label:
 	fonts()
 	var l := Label.new()
-	l.text = text
+	l.uppercase = true
+	l.text = up(text)
 	var ls := LabelSettings.new()
 	ls.font = title_font if title else body_font
 	ls.font_size = size
@@ -30,7 +35,7 @@ static func label(text: String, size: int, color := Color.WHITE, outline := 10, 
 static func button(text: String, color := Color.html("ff8a1f"), size := 30, min_w := 240.0) -> Button:
 	fonts()
 	var b := Button.new()
-	b.text = text
+	b.text = up(text)
 	b.custom_minimum_size = Vector2(min_w, 64)
 	b.add_theme_font_override("font", title_font)
 	b.add_theme_font_size_override("font_size", size)
