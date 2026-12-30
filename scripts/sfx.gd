@@ -22,7 +22,7 @@ func _ready() -> void:
 		add_child(p)
 		pool.append(p)
 	music = AudioStreamPlayer.new()
-	music.volume_db = -7.0
+	music.volume_db = -6.0
 	add_child(music)
 	engine = AudioStreamPlayer.new()
 	var es = load("res://assets/audio/engine.ogg")
@@ -64,17 +64,34 @@ func play(n: String, vol_db := 0.0, pitch := 1.0) -> void:
 			return
 
 func play_music(n: String) -> void:
+	music.pitch_scale = 1.0
 	if n == _music_name and music.playing:
 		return
+	var path := "res://assets/audio/music_%s.wav" % n
+	if not streams.has("music_" + n):
+		if not ResourceLoader.exists(path):
+			return
+		var loaded = load(path)
+		if loaded is AudioStreamWAV:
+			loaded.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			loaded.loop_begin = 0
+			if loaded.loop_end <= 0:
+				var ch_div := 2 if loaded.stereo else 1
+				if loaded.format == AudioStreamWAV.FORMAT_IMA_ADPCM:
+					loaded.loop_end = (loaded.data.size() * 2) / ch_div
+				elif loaded.format == AudioStreamWAV.FORMAT_8_BITS:
+					loaded.loop_end = loaded.data.size() / ch_div
+				else:
+					loaded.loop_end = loaded.data.size() / (2 * ch_div)
+		streams["music_" + n] = loaded
 	_music_name = n
-	var s = load("res://assets/audio/music_%s.wav" % n)
-	if s is AudioStreamWAV:
-		s.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		s.loop_begin = 0
-		s.loop_end = s.data.size() / 2
-	music.stream = s
-	if Game.setting("music"):
+	music.stream = streams["music_" + n]
+	if Game.setting("music") and music.stream != null:
 		music.play()
+
+func set_music_pitch(p: float) -> void:
+	if music:
+		music.pitch_scale = clampf(p, 0.85, 1.2)
 
 func refresh_music() -> void:
 	if Game.setting("music"):

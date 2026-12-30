@@ -9,6 +9,26 @@ const ITEMS := ["racheta", "bomba", "tnt", "turbo", "scut", "spirit", "ceas", "s
 const IW := [[1, 2, 3, 1, 3, 0, 0, 0, 3], [3, 3, 2, 2, 1, 0, 1, 1, 2], [4, 2, 0, 3, 1, 1, 1, 2, 0]]
 const ITEM_NAMES := {"racheta": "Rachetă", "bomba": "Bombă", "tnt": "Ladă TNT", "turbo": "Turbo", "scut": "Scut", "spirit": "Spiritul frunzei", "ceas": "Ceasul", "sfera": "Sfera", "potiune": "Poțiune"}
 
+const FRUIT_SHADER := """
+shader_type spatial;
+varying float ly;
+void vertex() { ly = VERTEX.y; }
+void fragment() {
+	float t = clamp((ly + 0.36) / 0.72, 0.0, 1.0);
+	vec3 bot = vec3(0.88, 0.12, 0.08);
+	vec3 mid = vec3(1.0, 0.46, 0.06);
+	vec3 top = vec3(1.0, 0.86, 0.14);
+	vec3 c = t < 0.5 ? mix(bot, mid, t * 2.0) : mix(mid, top, (t - 0.5) * 2.0);
+	ALBEDO = c;
+	ROUGHNESS = 0.24;
+	CLEARCOAT = 0.8;
+	CLEARCOAT_ROUGHNESS = 0.08;
+	RIM = 0.45;
+	RIM_TINT = 0.4;
+	EMISSION = c * 0.22;
+}
+"""
+
 var mode := "race"
 var track_index := 0
 var track: Track
@@ -58,6 +78,12 @@ var skid_mm: MultiMesh
 var skid_mat: ShaderMaterial
 var skid_i := 0
 var kerb_buzz := 0.0
+var rev_charge := 0.0
+# visual-only helpers (VisualFx): pooled particle bursts, grounded pickup shadows, camera apex framing
+var burst_pool: Array[CPUParticles3D] = []
+var burst_i := 0
+var pickup_shadow_mm: MultiMesh
+var cam_lat := 0.0
 # test hook: fixed camera [track fraction, lateral offset, height, look-ahead fraction]
 var test_view := []
 
@@ -72,6 +98,7 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 	_pickups()
 	_hazards()
 	_skid_setup()
+	burst_pool = VisualFx.create_burst_pool(self, 14)
 	var order := []
 	if mode == "trial":
 		order = [char_index]
@@ -99,6 +126,7 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 		k.off_t = randf_range(1.0, 3.0)
 		add_child(k)
 		karts.append(k)
+		k.model.apply_track_theme(String(track.def["theme"]), int(Game.setting("quality")))
 		var night: bool = float(track.theme.get("stars", 0.0)) > 0.0 or track.def["theme"] == "cave"
 		if night:
 			k.model.add_beams()
@@ -139,15 +167,41 @@ func setup(m: String, ti: int, char_index: int, difficulty: int, nlaps := 3, gri
 func _pickups() -> void:
 	box_mat = StandardMaterial3D.new()
 	box_mat.albedo_texture = load("res://assets/tex/brown_planks_03_diff.jpg")
-	box_mat.albedo_color = Color(1.25, 0.95, 0.6)
+	box_mat.albedo_color = Color(1.32, 0.9, 0.46)
 	box_mat.normal_enabled = true
 	box_mat.normal_texture = load("res://assets/tex/brown_planks_03_nor.jpg")
 	box_mat.uv1_scale = Vector3(1.4, 1.4, 1.4)
 	box_mat.emission_enabled = true
 	box_mat.emission = Color(1.0, 0.55, 0.1)
-	box_mat.emission_energy_multiplier = 0.18
-	box_mat.roughness = 0.75
+	box_mat.emission_energy_multiplier = 0.22
+	box_mat.roughness = 0.72
 	var frame_mat := KartModel.m(Color(0.42, 0.25, 0.12), 0.8, 0.0)
+	var stud_mat := KartModel.m(Color(0.95, 0.76, 0.25), 0.25, 0.85)
+	var box_mesh := KartModel.box(1.3, 1.3, 1.3)
+	var edge_x := KartModel.box(1.4, 0.16, 0.16)
+	var edge_z := KartModel.box(0.16, 0.16, 1.4)
+	var edge_y := KartModel.box(0.16, 1.4, 0.16)
+	var stud_mesh := KartModel.box(0.22, 0.22, 0.22)
+	var crate_parts := [[box_mesh, Transform3D.IDENTITY, 0]]
+	for e in 4:
+		var sy := 0.65 if e < 2 else -0.65
+		var sz := 0.65 if e % 2 == 0 else -0.65
+		crate_parts.append([edge_x, Transform3D(Basis.IDENTITY, Vector3(0, sy, sz)), 1])
+		crate_parts.append([edge_z, Transform3D(Basis.IDENTITY, Vector3(sz, sy, 0)), 1])
+	for sx in [-0.65, 0.65]:
+		for sz2 in [-0.65, 0.65]:
+			crate_parts.append([edge_y, Transform3D(Basis.IDENTITY, Vector3(sx, 0, sz2)), 1])
+			for sy2 in [-0.65, 0.65]:
+				crate_parts.append([stud_mesh, Transform3D(Basis.IDENTITY, Vector3(sx, sy2, sz2)), 2])
+	var halo_tor := TorusMesh.new()
+	halo_tor.inner_radius = 0.94
+	halo_tor.outer_radius = 1.03
+	halo_tor.rings = 24
+	halo_tor.ring_segments = 6
+	var halo_e := 0.7 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 1.45
+	var halo_mat := KartModel.emissive(Color(1.0, 0.82, 0.25), halo_e)
+	crate_parts.append([halo_tor, Transform3D(Basis.from_euler(Vector3(0.32, 0.0, 0.32)), Vector3.ZERO), 3])
+	var crate_mesh := track.merge(crate_parts, [box_mat, frame_mat, stud_mat, halo_mat])
 	var font = Game.title_font
 	var w: float = TrackData.TRACKS[track_index]["width"]
 	for f in TrackData.TRACKS[track_index]["boxes"]:
@@ -158,30 +212,24 @@ func _pickups() -> void:
 			n.position = p
 			add_child(n)
 			var mi := MeshInstance3D.new()
-			mi.mesh = KartModel.box(1.3, 1.3, 1.3)
-			mi.material_override = box_mat
+			mi.mesh = crate_mesh
 			n.add_child(mi)
-			for e in 4:
-				var ed := MeshInstance3D.new()
-				ed.mesh = KartModel.box(1.4, 0.16, 0.16)
-				ed.material_override = frame_mat
-				ed.position = Vector3(0, 0.65 if e < 2 else -0.65, 0.65 if e % 2 == 0 else -0.65)
-				n.add_child(ed)
 			for face in 4:
 				var q := Label3D.new()
 				q.text = "?"
 				q.font = font
-				q.font_size = 120
-				q.outline_size = 22
+				q.font_size = 124
+				q.outline_size = 24
 				q.pixel_size = 0.0075
 				q.double_sided = false
-				q.modulate = Color(1.7, 1.35, 0.35)
+				q.modulate = Color(1.75, 1.4, 0.35)
 				q.outline_modulate = Color(0.35, 0.14, 0.0)
 				q.rotation.y = face * PI * 0.5
 				q.position = Vector3(sin(face * PI * 0.5), 0, cos(face * PI * 0.5)) * 0.67
 				n.add_child(q)
-			boxes.append({"n": n, "x": p.x, "y": p.y, "z": p.z, "t": 0.0})
+			boxes.append({"n": n, "x": p.x, "y": p.y, "z": p.z, "t": 0.0, "gy": track.pos_at(i, l * w, 0.058).y})
 	var pm := track.pad_material()
+	pm.render_priority = 2
 	for pd in TrackData.TRACKS[track_index]["pads"]:
 		var i := track.idx_at(pd[0])
 		var mi := MeshInstance3D.new()
@@ -189,7 +237,7 @@ func _pickups() -> void:
 		plane.size = Vector2(3.8, 7.0)
 		mi.mesh = plane
 		mi.material_override = pm
-		mi.position = track.pos_at(i, pd[1], 0.08)
+		mi.position = track.pos_at(i, pd[1], 0.064)
 		mi.rotation = Vector3(-atan(track.slope(i)), track.heading_at(i) + PI, 0)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
@@ -199,9 +247,12 @@ func _pickups() -> void:
 			var i := track.idx_at(fg[0] + k * 0.006)
 			var l: float = lerp(float(fg[1]), float(fg[2]), k / 5.0)
 			var p := track.pos_at(i, l, 0.95)
-			fruits.append({"x": p.x, "y": p.y, "z": p.z, "a": true, "t": 0.0, "ph": randf() * TAU})
-	var fmesh := track.merge([[KartModel.sph(0.34, 14, 8), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.12, 1)), Vector3.ZERO), 0], [KartModel.cyl(0.001, 0.11, 0.3, 6), Transform3D(Basis.from_euler(Vector3(0, 0, 0.4)), Vector3(0.05, 0.42, 0)), 1]],
-		[_fruit_mat(), KartModel.m(Color(0.25, 0.75, 0.25), 0.5)])
+			fruits.append({"x": p.x, "y": p.y, "z": p.z, "ox": p.x, "oz": p.z, "a": true, "t": 0.0, "ph": randf() * TAU, "gy": track.pos_at(i, l, 0.058).y})
+	var fmesh := track.merge([
+		[KartModel.sph(0.35, 14, 8), Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.12, 1.0)), Vector3.ZERO), 0],
+		[KartModel.cyl(0.001, 0.11, 0.3, 6), Transform3D(Basis.from_euler(Vector3(0, 0, 0.42)), Vector3(0.05, 0.42, 0)), 1],
+		[KartModel.cyl(0.001, 0.08, 0.22, 6), Transform3D(Basis.from_euler(Vector3(0.25, 0, -0.55)), Vector3(-0.07, 0.39, 0.03)), 1]],
+		[_fruit_mat(), KartModel.m(Color(0.22, 0.78, 0.24), 0.45)])
 	fruit_mm = MultiMesh.new()
 	fruit_mm.transform_format = MultiMesh.TRANSFORM_3D
 	fruit_mm.mesh = fmesh
@@ -209,27 +260,38 @@ func _pickups() -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = fruit_mm
 	add_child(mmi)
+	# grounded soft contact shadows for every floating pickup (boxes first, then fruit) in one draw call
+	var psh := VisualFx.make_contact_multimesh(boxes.size() + fruits.size(), 1.65)
+	pickup_shadow_mm = psh.multimesh
+	add_child(psh)
 
-func _fruit_mat() -> StandardMaterial3D:
-	var m := KartModel.m(Color(1.0, 0.5, 0.1), 0.3, 0.0, true)
-	m.emission_enabled = true
-	m.emission = Color(1.0, 0.35, 0.05)
-	m.emission_energy_multiplier = 0.35
+func _fruit_mat() -> Material:
+	var sh := Shader.new()
+	sh.code = FRUIT_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
 	return m
 
 # ---------------------------------------------------------------- loop
 func _physics_process(dt: float) -> void:
 	if not started:
 		return
+	dt = minf(dt, 0.05)
 	t += dt
 	if state == "count":
 		var prev := ceili(count_t)
 		count_t -= dt
+		var rev_in: bool = touch.drift or touch.turbo or Input.is_action_pressed("drift") or Input.is_physical_key_pressed(KEY_C) or (not Game.setting("auto_gas") and (touch.gas or Input.is_action_pressed("gas")))
+		if count_t < 2.8:
+			rev_charge = clampf(rev_charge + (0.68 if rev_in else -0.85) * dt, 0.0, 1.0)
+			if rev_charge > 0.15:
+				player.on_kerb = rev_charge * 0.35
 		var n := ceili(count_t)
 		if n != prev and n >= 1 and n <= 3:
 			hud.big(str(n))
 			Sfx.play("beep")
 		if count_t <= 0.0:
+			player.on_kerb = 0.0
 			state = "race"
 			touch.calibrate()
 			hud.big("START!")
@@ -238,13 +300,19 @@ func _physics_process(dt: float) -> void:
 			if hn < 4 and mode != "trial":
 				Game.data["hint_n"] = hn + 1
 				Game.save_data()
-				hud.hint("Ține DRIFT în viraj și apasă TURBO când bara se umple (zona roșie = PERFECT). Până la 3 turbo pe viraj!" if hn % 2 == 0 else "10 fructe fac armele SUPER. Săriturile lungi dau SALT TURBO la aterizare.")
-			# turbo start: holding drift on GO
-			if touch.drift or Input.is_action_pressed("drift"):
+				hud.hint("Ține DRIFT în viraj și apasă TURBO când bara se umple (zona mov = PERFECT). În aer apasă DRIFT pentru ACROBAȚIE!" if hn % 2 == 0 else "Stai în spatele unui rival pentru TURBO ASPIRAȚIE! Fructele cresc viteza și la 10 fac armele SUPER.")
+			# turbo start: progressive rev sweet-spot gives SUPER START, holding drift gives START TURBO
+			if rev_charge >= 0.65 and rev_charge <= 0.96:
+				player.give_boost(1.2, 3)
+				player.add_reserve(0.85)
+				hud.pop("SUPER START!", Color(0.35, 0.9, 1.0))
+				Game.vibrate(55)
+			elif rev_charge >= 0.38 or rev_in:
 				player.give_boost(0.9, 2)
 				player.add_reserve(0.5)
 				hud.pop("START TURBO!", Color.html("ffcf3a"))
 				Game.vibrate(40)
+			rev_charge = 0.0
 	elif state == "podium":
 		podium_t -= dt
 		if podium_t <= 0.0 and not emitted:
@@ -259,7 +327,8 @@ func _physics_process(dt: float) -> void:
 			_skidmark(k, c, dt)
 			if k.py < track.py[k.idx] - 5.0:
 				_respawn(k)
-			_pickup_checks(k)
+			_pickup_checks(k, dt)
+		_update_draft(dt)
 		_collide()
 		_update_hazards(dt)
 		_update_weapons(dt)
@@ -283,26 +352,37 @@ func _physics_process(dt: float) -> void:
 		if not f["a"]:
 			f["t"] -= dt
 			if f["t"] <= 0.0:
+				f["x"] = f["ox"]
+				f["z"] = f["oz"]
 				f["a"] = true
 
 func _process(dt: float) -> void:
 	if not started:
 		return
+	dt = minf(dt, 0.05)
 	for k in karts:
 		k.update_visual(dt, t, track)
 	if ghost_kart:
 		ghost_kart.update_visual(dt, t, track)
-	for b in boxes:
+	var nb := boxes.size()
+	for bi in nb:
+		var b: Dictionary = boxes[bi]
 		var n: Node3D = b["n"]
 		n.rotation.y += dt * 1.4
 		n.rotation.x = sin(t * 1.3 + b["x"]) * 0.2
-		n.position.y = b["y"] + sin(t * 2.0 + b["z"]) * 0.15
+		var bob: float = sin(t * 2.0 + b["z"])
+		n.position.y = b["y"] + bob * 0.15
 		if n.scale.x < 1.0:
-			n.scale = n.scale.lerp(Vector3.ONE, min(1.0, dt * 6.0))
+			n.scale = n.scale.lerp(Vector3.ONE, 1.0 - exp(-6.5 * dt))
+		if pickup_shadow_mm:
+			var bs: float = n.scale.x * (0.92 - bob * 0.08) if n.visible else 0.0
+			pickup_shadow_mm.set_instance_transform(bi, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * bs), Vector3(b["x"], b["gy"], b["z"])))
 	for i in fruits.size():
 		var f: Dictionary = fruits[i]
 		var sc := 1.0 if f["a"] else 0.0
 		fruit_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, t * 2.0 + f["ph"]).scaled(Vector3.ONE * sc), Vector3(f["x"], f["y"] + sin(t * 3.0 + f["ph"]) * 0.12, f["z"])))
+		if pickup_shadow_mm:
+			pickup_shadow_mm.set_instance_transform(nb + i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (0.5 * sc)), Vector3(f["x"], f["gy"], f["z"])))
 	_update_fx(dt)
 	if state == "podium":
 		_podium_cam(dt)
@@ -313,12 +393,13 @@ func _process(dt: float) -> void:
 		cam.fov = 70.0
 	else:
 		_camera(dt)
-	Sfx.set_engine(state != "done" or not player.fin, clamp(player.s / 40.0, 0.0, 1.2))
+	var eng_spd := clampf(rev_charge * 0.88, 0.05, 0.95) if state == "count" else clampf(player.s / 40.0, 0.0, 1.2)
+	Sfx.set_engine(state != "done" or not player.fin, eng_spd)
 	Sfx.set_skid(player.dr != 0 and player.grounded)
 	_drive_feedback(dt)
 	if skid_mat:
 		skid_mat.set_shader_parameter("now", t)
-	hud.refresh()
+	hud.refresh(dt)
 
 # ---------------------------------------------------------------- control
 func _player_ctl() -> Dictionary:
@@ -377,7 +458,7 @@ func _ai_ctl(k: Kart, dt: float) -> Dictionary:
 					c["item"] = true
 	return c
 
-func _pickup_checks(k: Kart) -> void:
+func _pickup_checks(k: Kart, dt := 0.016) -> void:
 	for r in ramps:
 		var dr_: int = posmod(k.idx - r["i"] + track.N / 2, track.N) - track.N / 2
 		if dr_ >= 0 and dr_ <= 3 and k.grounded and abs(k.lat - r["lat"]) < r["w"] * 0.5 + 0.3 and k.s > 4.0 and k.spin <= 0.0:
@@ -397,7 +478,7 @@ func _pickup_checks(k: Kart) -> void:
 		if b["t"] <= 0.0 and abs(k.px - b["x"]) < 1.7 and abs(k.pz - b["z"]) < 1.7 and abs(k.py + 0.6 - b["y"]) < 2.2:
 			b["t"] = 3.0
 			b["n"].visible = false
-			_burst(Vector3(b["x"], b["y"], b["z"]), [Color(1, 0.8, 0.2), Color(1, 0.5, 0.1)], 10, 5.0)
+			_burst(Vector3(b["x"], b["y"], b["z"]), [Color(0.85, 0.52, 0.2), Color(1.0, 0.85, 0.25), Color(1.0, 0.55, 0.1)], 14, 5.5)
 			if k.item == "" and k.roll <= 0.0:
 				_rank()
 				k.item = _pick(k.rank)
@@ -406,16 +487,62 @@ func _pickup_checks(k: Kart) -> void:
 				if k.is_player:
 					Sfx.play("box")
 					Game.vibrate(20)
+	var mag_r := 3.9 if (k.shield > 0.0 or k.invuln > 0.0) else 2.45
+	var pull := 1.0 - exp(-12.5 * dt)
 	for f in fruits:
-		if f["a"] and abs(k.px - f["x"]) < 1.5 and abs(k.pz - f["z"]) < 1.5 and abs(k.py + 0.9 - f["y"]) < 2.0:
-			f["a"] = false
-			f["t"] = 8.0
-			if k.fruit < 10:
-				k.fruit += 1
-				if k.fruit == 10 and k.is_player:
-					hud.pop("10 FRUCTE: ARME SUPER!", Color.html("ff8a1f"))
-			if k.is_player:
-				Sfx.play("fruit", -3.0, 1.0 + k.fruit * 0.03)
+		if not f["a"] or absf(k.py + 0.9 - float(f["y"])) >= 2.2:
+			continue
+		var fdx := k.px - float(f["x"])
+		var fdz := k.pz - float(f["z"])
+		if absf(fdx) < mag_r and absf(fdz) < mag_r:
+			var d2 := fdx * fdx + fdz * fdz
+			if d2 < 2.4:
+				f["a"] = false
+				f["t"] = 8.0
+				if k.fruit < 10:
+					k.fruit += 1
+					if k.fruit == 10 and k.is_player:
+						hud.pop("10 FRUCTE: ARME SUPER!", Color.html("ff8a1f"))
+						_burst(Vector3(k.px, k.py + 1.1, k.pz), [Color(1.0, 0.86, 0.2), Color(1.0, 0.48, 0.1)], 12, 5.0)
+				if k.is_player:
+					Sfx.play("fruit", -3.0, 1.0 + k.fruit * 0.03)
+			elif d2 < mag_r * mag_r and k.s > 6.0:
+				f["x"] = lerpf(float(f["x"]), k.px, pull)
+				f["z"] = lerpf(float(f["z"]), k.pz, pull)
+
+func _update_draft(dt: float) -> void:
+	if karts.size() < 2:
+		return
+	for kv in karts:
+		var k: Kart = kv
+		if k.fin or k.spin > 0.0 or k.s < 16.0 or k.draft_cd > 0.0:
+			k.draft_t = maxf(0.0, k.draft_t - dt * 1.5)
+			continue
+		var fx_: float = sin(k.h)
+		var fz: float = cos(k.h)
+		var in_wake := false
+		for ov in karts:
+			var o: Kart = ov
+			if o == k or absf(k.py - o.py) > 2.4:
+				continue
+			var dx: float = o.px - k.px
+			var dz: float = o.pz - k.pz
+			var along: float = dx * fx_ + dz * fz
+			if along > 2.2 and along < 17.0:
+				var perp: float = absf(dx * fz - dz * fx_)
+				if perp < 2.05 and cos(k.h - o.h) > 0.68:
+					in_wake = true
+					break
+		if in_wake:
+			k.draft_t += dt
+			if k.draft_t >= 1.25:
+				k.draft_t = 0.0
+				k.draft_cd = 2.6
+				k.give_boost(0.9, 2)
+				k.add_reserve(0.5)
+				kart_event(k, "draft")
+		else:
+			k.draft_t = maxf(0.0, k.draft_t - dt * 1.35)
 
 func _respawn(k: Kart) -> void:
 	var i := track.next_solid(k.idx)
@@ -589,6 +716,10 @@ func _hazards() -> void:
 					d["r"] = 0.85
 				root.add_child(m)
 				d["m"] = m
+				var r_sh := VisualFx.make_contact_disc(float(d["r"]) * 2.1, float(d["r"]) * 2.1)
+				r_sh.position = Vector3(0, 0.05, 0)
+				root.add_child(r_sh)
+				d["sh"] = r_sh
 		hazards.append(d)
 
 func _update_hazards(dt: float) -> void:
@@ -621,6 +752,9 @@ func _update_hazards(dt: float) -> void:
 				var m: MeshInstance3D = d["m"]
 				m.position = Vector3(x, d["r"], 0)
 				m.rotation.z = -x / d["r"]
+				if d.has("sh"):
+					var r_sh: MeshInstance3D = d["sh"]
+					r_sh.position.x = x
 				hit_pos = d["base"] + d["right"] * x + Vector3(0, d["r"], 0)
 				hit_r = d["r"] + 1.0
 		if hit_r <= 0.0:
@@ -634,59 +768,68 @@ func _update_hazards(dt: float) -> void:
 					k.grounded = false
 
 func _weather() -> void:
-	var th: String = track.def["theme"]
-	if not th in ["autumn", "cave", "swamp", "meadow", "castle", "aurora"]:
+	if int(Game.setting("quality")) <= 0:
 		return
-	var falling := th in ["autumn", "meadow", "aurora"]
+	var th: String = track.def["theme"]
+	var falling := th in ["autumn", "meadow", "aurora", "ice", "candy", "stadium"]
+	var gl_c := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	var p := CPUParticles3D.new()
-	p.amount = 70 if falling else 50
-	p.lifetime = 6.0
+	p.amount = 140 if th == "aurora" else (75 if th == "ice" else (65 if falling else 46))
+	p.amount = maxi(16, int(round(float(p.amount) * VisualFx.particle_scale(int(Game.setting("quality"))))))
+	p.lifetime = 5.6
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	p.emission_box_extents = Vector3(22, 6, 22)
 	p.position = Vector3(0, 6, -10)
 	p.local_coords = false
 	var q := QuadMesh.new()
-	q.size = Vector2(0.28, 0.2) if th == "autumn" else (Vector2(0.18, 0.15) if th == "meadow" else Vector2(0.08, 0.08))
-	if th == "aurora":
+	q.size = Vector2(0.28, 0.2) if th == "autumn" else (Vector2(0.18, 0.15) if th in ["meadow", "candy", "stadium"] else Vector2(0.09, 0.09))
+	if th in ["aurora", "ice"]:
 		q.size = Vector2(0.11, 0.11)
-		p.amount = 160
 	var m := StandardMaterial3D.new()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.8
-	if not falling:
+	if not falling or th in ["aurora", "ice"]:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-		m.emission_enabled = true
-		m.emission = Color(0.4, 0.9, 1.0) if th == "cave" else (Color(0.7, 0.45, 1.0) if th == "castle" else Color(0.8, 1.0, 0.3))
-		m.emission_energy_multiplier = 3.0
+		if not falling:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.emission_enabled = true
+			m.emission = Color(1.0, 0.45, 0.12) if th in ["volcano", "desert"] else (Color(0.4, 0.9, 1.0) if th in ["cave", "city"] else (Color(0.7, 0.45, 1.0) if th == "castle" else (Color(0.45, 1.0, 0.4) if th == "lab" else Color(1.0, 0.9, 0.55))))
+			m.emission_energy_multiplier = 1.2 if gl_c else 2.6
 	q.material = m
 	p.mesh = q
-	p.gravity = Vector3(0.6, -1.1, 0.2) if falling else Vector3(0, 0.15, 0)
-	if th == "aurora":
-		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		p.gravity = Vector3(0.5, -2.4, 0.3)
+	p.gravity = Vector3(0.6, -1.1, 0.2) if falling else (Vector3(0.35, 0.65, 0.15) if th == "volcano" else Vector3(0.15, 0.14, 0.05))
+	if th in ["aurora", "ice"]:
+		p.gravity = Vector3(0.5, -2.3, 0.3)
 	p.initial_velocity_min = 0.2
-	p.initial_velocity_max = 0.8
+	p.initial_velocity_max = 0.85
 	p.angular_velocity_min = -180
 	p.angular_velocity_max = 180
 	p.particle_flag_rotate_y = true
 	var gr := Gradient.new()
-	if th == "autumn":
-		gr.colors = PackedColorArray([Color(0.95, 0.4, 0.08), Color(1.0, 0.7, 0.15), Color(0.8, 0.2, 0.06)])
-		gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-	elif th == "meadow":
-		gr.colors = PackedColorArray([Color(1.0, 0.7, 0.82), Color(1.0, 0.92, 0.95), Color(0.98, 0.55, 0.72)])
-		gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-	elif th == "aurora":
-		gr.colors = PackedColorArray([Color(0.92, 0.96, 1.0), Color(1, 1, 1)])
-	elif th == "swamp":
-		gr.colors = PackedColorArray([Color(0.85, 1.0, 0.3, 1.0), Color(1.0, 0.85, 0.3, 1.0)])
-	elif th == "castle":
-		gr.colors = PackedColorArray([Color(0.7, 0.45, 1.0, 1.0), Color(0.5, 0.8, 1.0, 1.0)])
-	else:
-		gr.colors = PackedColorArray([Color(0.4, 0.9, 1.0, 1.0), Color(0.7, 0.5, 1.0, 1.0)])
+	match th:
+		"autumn":
+			gr.colors = PackedColorArray([Color(0.95, 0.4, 0.08), Color(1.0, 0.7, 0.15), Color(0.8, 0.2, 0.06)])
+			gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+		"meadow":
+			gr.colors = PackedColorArray([Color(1.0, 0.7, 0.82), Color(1.0, 0.92, 0.95), Color(0.98, 0.55, 0.72)])
+			gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+		"aurora", "ice":
+			gr.colors = PackedColorArray([Color(0.88, 0.95, 1.0), Color(1, 1, 1)])
+		"volcano", "desert":
+			gr.colors = PackedColorArray([Color(1.0, 0.52, 0.14, 0.85), Color(1.0, 0.84, 0.32, 0.75)])
+		"candy", "stadium":
+			gr.colors = PackedColorArray([Color(1.0, 0.48, 0.72), Color(1.0, 0.86, 0.25), Color(0.38, 0.85, 1.0)])
+			gr.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+		"swamp", "jungle", "ruins":
+			gr.colors = PackedColorArray([Color(0.88, 1.0, 0.38, 0.8), Color(1.0, 0.88, 0.35, 0.75)])
+		"castle":
+			gr.colors = PackedColorArray([Color(0.7, 0.45, 1.0, 0.85), Color(0.5, 0.8, 1.0, 0.85)])
+		"cave", "city", "lab":
+			gr.colors = PackedColorArray([Color(0.35, 0.92, 1.0, 0.8), Color(0.55, 1.0, 0.55, 0.8)])
+		_:
+			gr.colors = PackedColorArray([Color(1.0, 0.94, 0.72, 0.65), Color(1.0, 0.84, 0.52, 0.55)])
 	p.color_initial_ramp = gr
 	cam.add_child(p)
 
@@ -712,18 +855,33 @@ func _collide() -> void:
 			var dx := b.px - a.px
 			var dz := b.pz - a.pz
 			var d := sqrt(dx * dx + dz * dz)
-			if d < 1.8 and d > 0.001 and abs(a.py - b.py) < 1.5:
-				var p := (1.8 - d) * 0.5
+			if d < 1.85 and d > 0.001 and abs(a.py - b.py) < 1.5:
+				var overlap := 1.85 - d
 				var nx := dx / d
 				var nz := dz / d
-				a.px -= nx * p; a.pz -= nz * p
-				b.px += nx * p; b.pz += nz * p
+				# Heavyweights (higher top speed, lower acc) push lighter karts slightly more
+				var wa := clampf(1.0 + (float(a.ch["top"]) - float(b.ch["top"])) * 1.4, 0.35, 0.65)
+				var wb := 1.0 - wa
+				a.px -= nx * overlap * wb; a.pz -= nz * overlap * wb
+				b.px += nx * overlap * wa; b.pz += nz * overlap * wa
+				var rvx := sin(a.vdir) * a.s - sin(b.vdir) * b.s
+				var rvz := cos(a.vdir) * a.s - cos(b.vdir) * b.s
+				var closing := rvx * nx + rvz * nz
+				if closing > 2.5:
+					var bump := minf(closing * 0.22, 3.2)
+					a.s = maxf(4.0, a.s - bump * wb * 0.55)
+					b.s = minf(b.top_speed() * 1.15, b.s + bump * wa * 0.35)
+					if a.is_player or b.is_player:
+						shake = maxf(shake, clampf(closing * 0.018, 0.06, 0.22))
+						Sfx.play("impact", lerpf(-14.0, -5.0, clampf(closing / 16.0, 0.0, 1.0)))
+						Game.vibrate(18)
+						_burst(Vector3((a.px + b.px) * 0.5, (a.py + b.py) * 0.5 + 0.55, (a.pz + b.pz) * 0.5), [Color(1.0, 0.88, 0.45), Color(1.0, 0.58, 0.18)], 5, 4.2)
 				if (a.shield > 0.0 or a.invuln > 0.0) and b.invuln <= 0.0:
 					hit_kart(b, a)
 				elif (b.shield > 0.0 or b.invuln > 0.0) and a.invuln <= 0.0:
 					hit_kart(a, b)
-				if (a.is_player or b.is_player) and randf() < 0.2:
-					Sfx.play("impact", -8.0)
+				elif (a.is_player or b.is_player) and randf() < 0.16:
+					Sfx.play("impact", -10.0)
 
 func _rank() -> void:
 	ranked = karts.duplicate()
@@ -755,12 +913,17 @@ func on_lap(k: Kart) -> void:
 			_rank()
 			fin_t = 3.0
 			state = "done"
+			Sfx.set_music_pitch(1.0)
 			hud.big("LOCUL %d!" % k.rank if mode != "trial" else Game.fmt_time(k.time), 2.5)
 			Sfx.play("win")
 		return
 	if k.is_player and k.lap >= 1:
-		Sfx.play("lap")
-		hud.toast("Ultimul tur!" if k.lap == laps - 1 else "Tur %d/%d" % [k.lap + 1, laps])
+		Sfx.play("lap", 0.0, 1.12 if k.lap == laps - 1 else 1.0)
+		if k.lap == laps - 1:
+			Sfx.set_music_pitch(1.06)
+			hud.pop("ULTIMUL TUR!", Color(1.0, 0.82, 0.24), 1.2)
+		else:
+			hud.toast("Tur %d/%d" % [k.lap + 1, laps])
 
 ## final order: finished karts by time, the rest by an estimate from their remaining distance
 func _final_rows() -> Array:
@@ -943,6 +1106,14 @@ func use_item(k: Kart) -> void:
 			ring.mesh = tm
 			ring.material_override = KartModel.emissive(Color(0.8, 0.95, 1.0), 3.0)
 			n.add_child(ring)
+			var ring2 := MeshInstance3D.new()
+			var tm2 := TorusMesh.new()
+			tm2.inner_radius = 0.78
+			tm2.outer_radius = 0.89
+			ring2.mesh = tm2
+			ring2.material_override = KartModel.emissive(Color(0.35, 0.85, 1.0), 2.8)
+			ring2.rotation = Vector3(0.45, 0.0, PI * 0.5)
+			n.add_child(ring2)
 			var ol := OmniLight3D.new()
 			ol.light_color = Color(0.4, 0.8, 1.0)
 			ol.light_energy = 2.5
@@ -954,6 +1125,17 @@ func use_item(k: Kart) -> void:
 			_snd_near(k, "shoot")
 		"potiune":
 			var n := Node3D.new()
+			var puddle := MeshInstance3D.new()
+			var pt := TorusMesh.new()
+			pt.inner_radius = 0.42
+			pt.outer_radius = 0.62
+			pt.rings = 16
+			pt.ring_segments = 6
+			puddle.mesh = pt
+			puddle.material_override = KartModel.emissive(Color(0.25, 0.95, 0.25), 1.4)
+			puddle.position.y = 0.06
+			puddle.scale = Vector3(1.0, 0.2, 1.0)
+			n.add_child(puddle)
 			var fl := MeshInstance3D.new()
 			fl.mesh = KartModel.sph(0.45, 14, 10)
 			fl.material_override = KartModel.emissive(Color(0.35, 1.0, 0.3), 1.6)
@@ -969,6 +1151,9 @@ func use_item(k: Kart) -> void:
 			cork.material_override = KartModel.m(Color(0.6, 0.4, 0.2), 0.8)
 			cork.position.y = 1.2
 			n.add_child(cork)
+			var m_sh := VisualFx.make_contact_disc(1.65, 1.65)
+			m_sh.position.y = 0.045
+			n.add_child(m_sh)
 			var p := Vector3(k.px - fx_ * 2.6, k.py, k.pz - fz * 2.6)
 			n.position = p
 			add_child(n)
@@ -1006,12 +1191,28 @@ func use_item(k: Kart) -> void:
 			b.material_override = KartModel.m(Color(0.9, 0.15, 0.1), 0.3, 0.3, true)
 			b.rotation.x = PI / 2
 			n.add_child(b)
+			var stripe := MeshInstance3D.new()
+			stripe.mesh = KartModel.cyl(0.19, 0.19, 0.14, 12)
+			stripe.material_override = KartModel.m(Color(0.97, 0.97, 0.98), 0.25, 0.4, true)
+			stripe.rotation.x = PI / 2
+			stripe.position.z = 0.35
+			n.add_child(stripe)
 			var tip := MeshInstance3D.new()
 			tip.mesh = KartModel.cyl(0.001, 0.18, 0.4, 12)
 			tip.material_override = KartModel.m(Color(0.95, 0.95, 0.95), 0.3, 0.6)
 			tip.rotation.x = PI / 2
 			tip.position.z = 0.7
 			n.add_child(tip)
+			var fin_mat := KartModel.m(Color(1.0, 0.74, 0.12), 0.3, 0.3, true)
+			var fin_mesh := KartModel.box(0.04, 0.34, 0.3)
+			for fk in 3:
+				var fa := fk * TAU / 3.0
+				var fin := MeshInstance3D.new()
+				fin.mesh = fin_mesh
+				fin.material_override = fin_mat
+				fin.position = Vector3(-sin(fa) * 0.22, cos(fa) * 0.22, -0.35)
+				fin.rotation.z = fa
+				n.add_child(fin)
 			var fl := MeshInstance3D.new()
 			fl.mesh = KartModel.cyl(0.001, 0.16, 0.8, 10)
 			fl.material_override = KartModel.emissive(Color(1, 0.55, 0.1), 6.0)
@@ -1033,7 +1234,18 @@ func kart_event(k: Kart, ev: String) -> void:
 	if ev == "wall":
 		_wall_hit(k)
 		return
+	if ev == "trick_air":
+		if Vector2(k.px - player.px, k.pz - player.pz).length() < 55.0:
+			_burst(Vector3(k.px, k.py + 0.9, k.pz), [Color(1.0, 0.88, 0.25), Color(0.45, 0.92, 1.0), Color.WHITE], 12, 5.5)
+		if k.is_player:
+			Sfx.play("spark", -1.0, 1.25)
+			Game.vibrate(20)
+		return
 	if not k.is_player or hud == null:
+		return
+	if ev == "boost_jolt":
+		# brief, restrained camera kick on turbo ignition (zeroed in _camera when screen shake is off)
+		shake = maxf(shake, 0.11)
 		return
 	match ev:
 		"perfect":
@@ -1052,6 +1264,12 @@ func kart_event(k: Kart, ev: String) -> void:
 		"hang":
 			hud.pop("SALT TURBO!", Color.html("6fe0ff"))
 			Game.vibrate(30)
+		"trick":
+			hud.pop("ACROBAȚIE TURBO!", Color(1.0, 0.84, 0.24))
+			Game.vibrate(35)
+		"draft":
+			hud.pop("TURBO ASPIRAȚIE!", Color(0.45, 0.92, 1.0))
+			Game.vibrate(30)
 
 func _snd_near(k: Kart, n: String) -> void:
 	var d := Vector2(k.px - player.px, k.pz - player.pz).length()
@@ -1062,25 +1280,40 @@ func _crate_tnt() -> Node3D:
 	var n := Node3D.new()
 	var mi := MeshInstance3D.new()
 	mi.mesh = KartModel.box(1.1, 1.1, 1.1)
-	mi.material_override = KartModel.m(Color(0.85, 0.25, 0.15), 0.6)
+	mi.material_override = KartModel.m(Color(0.9, 0.18, 0.12), 0.55)
 	mi.position.y = 0.55
 	n.add_child(mi)
+	var trim_m := KartModel.m(Color(0.48, 0.08, 0.06), 0.7)
+	var post_mesh := KartModel.box(0.14, 1.14, 0.14)
+	for sx in [-0.5, 0.5]:
+		for sz in [-0.5, 0.5]:
+			var pm := MeshInstance3D.new()
+			pm.mesh = post_mesh
+			pm.material_override = trim_m
+			pm.position = Vector3(sx, 0.55, sz)
+			n.add_child(pm)
 	var band := MeshInstance3D.new()
-	band.mesh = KartModel.box(1.12, 0.36, 1.12)
-	band.material_override = KartModel.m(Color(1.0, 0.82, 0.2), 0.5)
+	band.mesh = KartModel.box(1.14, 0.36, 1.14)
+	band.material_override = KartModel.m(Color(1.0, 0.84, 0.18), 0.45)
 	band.position.y = 0.55
 	n.add_child(band)
-	var lb := Label3D.new()
-	lb.text = "TNT"
-	lb.font = Game.title_font
-	lb.font_size = 64
-	lb.pixel_size = 0.006
-	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lb.modulate = Color(0.1, 0.1, 0.1)
-	lb.outline_size = 0
-	lb.position.y = 0.55
-	lb.no_depth_test = false
-	n.add_child(lb)
+	for face in 4:
+		var lb := Label3D.new()
+		lb.text = "TNT"
+		lb.font = Game.title_font
+		lb.font_size = 64
+		lb.pixel_size = 0.0055
+		lb.double_sided = false
+		lb.modulate = Color(0.12, 0.05, 0.03)
+		lb.outline_size = 10
+		lb.outline_modulate = Color(1.0, 0.84, 0.18)
+		lb.rotation.y = face * PI * 0.5
+		lb.position = Vector3(sin(face * PI * 0.5), 0, cos(face * PI * 0.5)) * 0.58 + Vector3(0, 0.55, 0)
+		lb.no_depth_test = false
+		n.add_child(lb)
+	var m_sh := VisualFx.make_contact_disc(1.9, 1.9)
+	m_sh.position.y = 0.045
+	n.add_child(m_sh)
 	return n
 
 func hit_kart(k: Kart, src) -> void:
@@ -1137,7 +1370,8 @@ func _update_weapons(dt: float) -> void:
 			else:
 				var ti := (int(p["idx"]) + 10) % track.N
 				p["h"] += wrapf(atan2(track.px[ti] - p["x"], track.pz[ti] - p["z"]) - p["h"], -PI, PI) * min(1.0, dt * 6.0)
-			p["n"].get_child(1).rotation.x += dt * 6.0
+			p["n"].get_child(1).rotation.x += dt * 6.5
+			p["n"].get_child(2).rotation.y += dt * 5.2
 		elif p["ty"] == "rocket":
 			var tr_: float = 5.5 if p.get("juiced", false) else 3.5
 			if tg != null and not tg.fin:
@@ -1202,38 +1436,9 @@ func _update_weapons(dt: float) -> void:
 			mines.remove_at(i)
 
 # ---------------------------------------------------------------- effects
+## pooled one-shot particle burst (VisualFx ring buffer; count capped by the quality preset)
 func _burst(p: Vector3, cols: Array, n: int, spd: float) -> void:
-	var cp := CPUParticles3D.new()
-	cp.one_shot = true
-	cp.amount = n
-	cp.lifetime = 0.9
-	cp.explosiveness = 1.0
-	var bm := KartModel.box(0.14, 0.14, 0.14)
-	var mt := StandardMaterial3D.new()
-	mt.vertex_color_use_as_albedo = true
-	mt.emission_enabled = true
-	mt.emission = cols[0]
-	mt.emission_energy_multiplier = 0.6
-	bm.material = mt
-	cp.mesh = bm
-	cp.direction = Vector3.UP
-	cp.spread = 80.0
-	cp.initial_velocity_min = spd * 0.4
-	cp.initial_velocity_max = spd
-	cp.gravity = Vector3(0, -22, 0)
-	cp.angular_velocity_min = -400
-	cp.angular_velocity_max = 400
-	var gr := Gradient.new()
-	gr.colors = PackedColorArray(cols)
-	var offs := PackedFloat32Array()
-	for i in cols.size():
-		offs.append(float(i) / max(1, cols.size() - 1))
-	gr.offsets = offs
-	cp.color_initial_ramp = gr
-	cp.position = p
-	add_child(cp)
-	cp.emitting = true
-	fx.append({"n": cp, "t": 1.2})
+	burst_i = VisualFx.emit_burst(burst_pool, burst_i, p, cols, n, spd, int(Game.setting("quality")))
 
 func _flash(p: Vector3) -> void:
 	var mi := MeshInstance3D.new()
@@ -1249,7 +1454,23 @@ func _flash(p: Vector3) -> void:
 	l.light_energy = 6.0
 	l.omni_range = 14.0
 	mi.add_child(l)
-	fx.append({"n": mi, "t": 0.45, "flash": true, "mat": mt, "light": l})
+	var ring_mi := MeshInstance3D.new()
+	var rt := TorusMesh.new()
+	rt.inner_radius = 0.7
+	rt.outer_radius = 1.0
+	rt.rings = 24
+	rt.ring_segments = 8
+	ring_mi.mesh = rt
+	var rmt := KartModel.emissive(Color(1.0, 0.72, 0.18), 4.0)
+	rmt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmt.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rmt.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	ring_mi.material_override = rmt
+	ring_mi.position = p + Vector3(0, 0.15, 0)
+	ring_mi.scale = Vector3(0.5, 0.25, 0.5)
+	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ring_mi)
+	fx.append({"n": mi, "t": 0.45, "flash": true, "mat": mt, "light": l, "ring": ring_mi, "rmat": rmt})
 
 func _update_fx(dt: float) -> void:
 	for i in range(fx.size() - 1, -1, -1):
@@ -1260,8 +1481,14 @@ func _update_fx(dt: float) -> void:
 			f["n"].scale = Vector3.ONE * (0.4 + k * 4.0)
 			f["mat"].albedo_color.a = max(0.0, 1.0 - k)
 			f["light"].light_energy = max(0.0, 6.0 * (1.0 - k))
+			if f.has("ring"):
+				var rs := 0.5 + k * 6.5
+				f["ring"].scale = Vector3(rs, 0.25, rs)
+				f["rmat"].albedo_color.a = max(0.0, 1.0 - k)
 		if f["t"] <= 0.0:
 			f["n"].queue_free()
+			if f.has("ring"):
+				f["ring"].queue_free()
 			fx.remove_at(i)
 
 # ---------------------------------------------------------------- camera
@@ -1274,20 +1501,35 @@ func _snap_cam() -> void:
 func _camera(dt: float) -> void:
 	var vp := get_viewport().get_visible_rect().size
 	var por := vp.x < vp.y
-	var target_yaw := player.h if player.spin <= 0.0 else cam_yaw
-	cam_yaw += wrapf(target_yaw - cam_yaw, -PI, PI) * min(1.0, dt * 4.5)
-	cam_y = lerp(cam_y, player.py, min(1.0, dt * (5.0 if player.grounded else 2.0)))
-	var dist := 7.4 if por else 5.8
+	var target_yaw := player.h - (player.dr * 0.075 if player.dr != 0 else 0.0) if player.spin <= 0.0 else cam_yaw
+	cam_yaw += wrapf(target_yaw - cam_yaw, -PI, PI) * (1.0 - exp(-5.4 * dt))
+	cam_y = lerpf(cam_y, player.py, 1.0 - exp(-(6.0 if player.grounded else 2.4) * dt))
+	var boost_pull := (0.35 + 0.14 * player.fire_lvl) if player.boost > 0.0 else 0.0
+	var dist := (7.4 if por else 5.8) + boost_pull
 	var hh := 3.3 if por else 2.65
 	if state == "count":
 		var k: float = clamp((count_t - 1.0) / 2.8, 0.0, 1.0)
 		dist += k * 6.0
 		hh += k * 3.0
 	var tgt := Vector3(player.px - sin(cam_yaw) * dist, cam_y + hh, player.pz - cos(cam_yaw) * dist)
-	cam_pos = cam_pos.lerp(tgt, min(1.0, dt * 8.0))
-	var sh := shake * 0.35
-	shake = max(0.0, shake - dt)
-	cam.position = cam_pos + Vector3(randf_range(-sh, sh), randf_range(-sh, sh), 0)
+	# cornering apex framing: drift the camera slightly to the outside of the bend so the inside line opens up
+	var turn_bias: float = 0.0
+	if player.spin <= 0.0:
+		turn_bias = (float(player.dr) * 0.42 + player.steer_vis * 0.24) * clampf(player.s / Kart.BASE_TOP, 0.0, 1.0)
+	cam_lat = lerpf(cam_lat, turn_bias, 1.0 - exp(-4.5 * dt))
+	tgt += Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)) * (cam_lat * 0.55)
+	cam_pos = cam_pos.lerp(tgt, 1.0 - exp(-9.5 * dt))
+	# comfort option: "Tremur cameră" off removes every impact / kerb / boost shake
+	if Game.setting("screen_shake") == false:
+		shake = 0.0
+	var sh := shake * shake * 0.42
+	shake = maxf(0.0, shake - dt * 1.45)
+	var shake_off := Vector3(
+		sin(t * 53.0) * 0.65 + cos(t * 89.0) * 0.35,
+		cos(t * 67.0) * 0.65 + sin(t * 97.0) * 0.35,
+		0.0
+	) * sh
+	cam.position = cam_pos + shake_off
 	var look := Vector3(player.px + sin(cam_yaw) * 6.0, cam_y + 2.1, player.pz + cos(cam_yaw) * 6.0)
 	# Bias the sightline toward the upcoming bend while retaining manual steering.
 	if player.s > 0.0 and player.spin <= 0.0:
@@ -1297,16 +1539,27 @@ func _camera(dt: float) -> void:
 		var lead := clampf(player.s / Kart.BASE_TOP, 0.0, 1.0) * lateral * 2.8
 		look += Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)) * lead
 	cam.look_at(look, Vector3.UP)
-	cam_roll = lerp(cam_roll, -player.dr * 0.045 - player.steer_vis * 0.02, min(1.0, dt * 4.0))
+	cam_roll = lerpf(cam_roll, -player.dr * 0.048 - player.steer_vis * 0.024, 1.0 - exp(-5.0 * dt))
 	cam.rotate_object_local(Vector3(0, 0, 1), cam_roll)
-	var fov: float = (76.0 if por else 66.0) + (10.0 if player.boost > 0.0 else 0.0) + max(0.0, player.s - Kart.BASE_TOP) * 0.25
-	cam.fov = lerp(cam.fov, fov, min(1.0, dt * 5.0))
+	var boost_fov := (6.5 + 2.2 * player.fire_lvl) if player.boost > 0.0 else 0.0
+	var fov: float = (76.0 if por else 66.0) + boost_fov + maxf(0.0, player.s - Kart.BASE_TOP) * 0.25
+	cam.fov = lerpf(cam.fov, fov, 1.0 - exp(-5.8 * dt))
 
 func cleanup() -> void:
 	Sfx.set_engine(false)
 	Sfx.set_skid(false)
 	Sfx.set_rumble(0.0)
 	Sfx.set_scrape(0.0)
+
+## re-applies quality-dependent visual budgets (particle counts, vignette) after a live settings change
+func refresh_quality() -> void:
+	var q := int(Game.setting("quality"))
+	var th := String(track.def["theme"])
+	for kv in karts:
+		var k: Kart = kv
+		k.model.apply_track_theme(th, q)
+	if hud:
+		hud.apply_quality()
 
 # ---------------------------------------------------------------- driving feedback
 ## continuous cues for the player: kerb rumble (sound, haptic ticks, chassis chatter) and border scraping
@@ -1317,7 +1570,7 @@ func _drive_feedback(dt: float) -> void:
 	Sfx.set_rumble(kerb)
 	Sfx.set_scrape(clampf(absf(player.s) / 22.0, 0.25, 1.0) if racing and player.scrape > 0.0 and absf(player.s) > 3.0 else 0.0)
 	if kerb > 0.05:
-		shake = maxf(shake, 0.035 + kerb * 0.05)
+		shake = maxf(shake, 0.04 + kerb * 0.06)
 		kerb_buzz -= dt
 		if kerb_buzz <= 0.0:
 			# short haptic ticks, quicker the faster you cross the kerb blocks
@@ -1334,7 +1587,7 @@ func _wall_hit(k: Kart) -> void:
 		_burst(Vector3(k.wall_x, k.py + 0.4, k.wall_z), [Color(1.0, 0.85, 0.4), Color(1.0, 0.55, 0.15)], int(4 + hit * 10.0), 4.0 + hit * 5.0)
 	if k.is_player:
 		Sfx.play("impact", lerpf(-16.0, -4.0, hit), lerpf(1.15, 0.9, hit))
-		shake = maxf(shake, 0.05 + hit * 0.3)
+		shake = maxf(shake, 0.08 + hit * 0.36)
 		Game.vibrate(int(12 + hit * 50.0))
 	elif d < 30.0 and hit > 0.4:
 		Sfx.play("impact", -12.0 - d * 0.3)
@@ -1348,26 +1601,28 @@ uniform float now = 0.0;
 varying float age;
 void vertex() { age = now - INSTANCE_CUSTOM.r; }
 void fragment() {
-	float edge = smoothstep(0.0, 0.25, UV.x) * smoothstep(1.0, 0.75, UV.x);
+	float edge = smoothstep(0.0, 0.24, UV.x) * smoothstep(1.0, 0.76, UV.x);
+	float groove = 0.88 + 0.12 * cos((UV.x - 0.5) * 18.0);
 	float fade = 1.0 - smoothstep(14.0, 26.0, age);
-	ALBEDO = col.rgb;
-	ROUGHNESS = 0.95;
+	ALBEDO = col.rgb * groove;
+	ROUGHNESS = 0.92;
 	ALPHA = col.a * edge * fade;
 }
 """
 
 func _skid_setup() -> void:
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(0.3, 1.0)
+	pm.size = Vector2(0.32, 1.0)
 	var sh := Shader.new()
 	sh.code = SKID_SHADER
 	skid_mat = ShaderMaterial.new()
 	skid_mat.shader = sh
-	var col := Color(0.03, 0.03, 0.035, 0.42)
+	skid_mat.render_priority = 1
+	var col := Color(0.03, 0.03, 0.035, 0.46)
 	if track.def["theme"] in ["ice", "aurora"]:
-		col = Color(0.55, 0.72, 0.9, 0.35)
+		col = Color(0.55, 0.72, 0.9, 0.38)
 	elif track.def["theme"] in ["beach", "desert", "sunset"]:
-		col = Color(0.4, 0.28, 0.16, 0.35)
+		col = Color(0.4, 0.28, 0.16, 0.38)
 	skid_mat.set_shader_parameter("col", col)
 	pm.material = skid_mat
 	skid_mm = MultiMesh.new()
@@ -1403,7 +1658,7 @@ func _skidmark(k: Kart, c: Dictionary, dt: float) -> void:
 	var b := Basis(Vector3.UP, k.vdir) * Basis(Vector3.RIGHT, pitch)
 	b = b * Basis.from_scale(Vector3(1, 1, len_))
 	for sd in [-1.0, 1.0]:
-		var p: Vector3 = Vector3(k.px, k.py + 0.05, k.pz) + right * (sd * 0.86) - fwd * 0.8 - Vector3(sin(k.vdir), 0, cos(k.vdir)) * (len_ * 0.5)
+		var p: Vector3 = Vector3(k.px, k.py + 0.056, k.pz) + right * (sd * 0.86) - fwd * 0.8 - Vector3(sin(k.vdir), 0, cos(k.vdir)) * (len_ * 0.5)
 		skid_mm.set_instance_transform(skid_i, Transform3D(b, p))
 		skid_mm.set_instance_custom_data(skid_i, Color(t, 0, 0, 0))
 		skid_i = (skid_i + 1) % SKID_N
