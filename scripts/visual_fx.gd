@@ -3,10 +3,10 @@ class_name VisualFx
 ## grounded contact-shadow decals, biome-aware surface dust palettes, and screen post-FX shader.
 
 const QUALITY_NAMES := [
-	"Grafică: Scăzută (Rapidă)",
-	"Grafică: Medie (Echilibrată)",
-	"Grafică: Înaltă (Maximă)",
-	"Grafică: Ultra (Forward+)",
+	"GRAFICĂ: SCĂZUTĂ (RAPIDĂ)",
+	"GRAFICĂ: MEDIE (ECHILIBRATĂ)",
+	"GRAFICĂ: ÎNALTĂ (MAXIMĂ)",
+	"GRAFICĂ: ULTRA (FORWARD+)",
 ]
 
 ## Drift spark & HUD tachometer tier palette:

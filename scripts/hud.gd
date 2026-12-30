@@ -174,8 +174,8 @@ func build() -> void:
 	fv.add_theme_constant_override("separation", 6)
 	fv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr.add_child(fv)
-	pause_b = UiKit.button("Meniu", Color.html("26404f"), 26, 116)
-	pause_b.custom_minimum_size = Vector2(116, 54)
+	pause_b = UiKit.button("MENIU", Color.html("26404f"), 26, 128)
+	pause_b.custom_minimum_size = Vector2(128, 54)
 	pause_b.pressed.connect(func(): race.pause_requested.emit())
 	fv.add_child(pause_b)
 	var fpill := _hud_pill(10, 2, 0.06)
@@ -346,7 +346,7 @@ func _draw_gauge() -> void:
 	if draft_f > 0.08:
 		gauge.draw_arc(spd_c + Vector2(-2 * u, 6 * u), 37.5 * u, PI * 0.88, PI * 0.88 + PI * 0.85 * draft_f, 16, Color(0.4, 0.94, 1.0, 0.9), 2.6 * u, true)
 	_txt(gauge, spd_c + Vector2(0, 4 * u), "%d" % kmh, int(29 * u), fc)
-	_txt(gauge, spd_c + Vector2(0, 21 * u), "km/h", int(12 * u), Color(1, 1, 1, 0.85))
+	_txt(gauge, spd_c + Vector2(0, 21 * u), "KM/H", int(12 * u), Color(1, 1, 1, 0.85))
 	# CNK turbo reserve flame bar with tick divisions
 	var rr := Rect2(c + Vector2(-w * 0.5, hgt * 0.5 + 10 * u), Vector2(w, 9 * u))
 	gauge.draw_rect(rr.grow(2.0 * u), Color(0.03, 0.07, 0.14, 0.72))
@@ -410,13 +410,14 @@ func _star(ci: CanvasItem, c: Vector2, r: float, col: Color) -> void:
 	ci.draw_polyline(pts, Color(0.1, 0.06, 0.02, 0.85), 1.6, true)
 
 func _txt(ci: CanvasItem, c: Vector2, t: String, fs: int, col: Color) -> void:
+	var ut := UiKit.up(t)
 	var f: Font = Game.title_font
-	var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	ci.draw_string_outline(f, c - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, max(4, fs / 5), Color(0, 0, 0, 0.6))
-	ci.draw_string(f, c - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	var w := f.get_string_size(ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	ci.draw_string_outline(f, c - Vector2(w * 0.5, 0), ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, max(4, fs / 5), Color(0, 0, 0, 0.6))
+	ci.draw_string(f, c - Vector2(w * 0.5, 0), ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 func pop(text: String, col: Color, dur := 0.9) -> void:
-	pop_l.text = text
+	pop_l.text = UiKit.up(text)
 	pop_l.label_settings.font_color = col
 	if pop_tw:
 		pop_tw.kill()
@@ -591,7 +592,7 @@ func refresh(dt := 0.016) -> void:
 	var top_fx := clampf((absf(p.s) / maxf(p.top_speed(), 1.0) - 0.92) / 0.12, 0.0, 1.0) * 0.18
 	var spd_tgt := maxf(maxf(draft_fx, top_fx), (0.62 + 0.22 * p.fire_lvl) if p.boost > 0.0 else 0.0)
 	speed_amt = lerpf(speed_amt, spd_tgt, 1.0 - exp(-7.5 * dt))
-	item_name_l.text = "" if (p.item == "" or p.roll > 0.0) else (Race.ITEM_NAMES.get(p.item, "") + (" SUPER!" if p.fruit >= 10 else ""))
+	item_name_l.text = "" if (p.item == "" or p.roll > 0.0) else UiKit.up(String(Race.ITEM_NAMES.get(p.item, "")) + (" SUPER!" if p.fruit >= 10 else ""))
 	gauge.queue_redraw()
 	var st := Color(0.55, 0.92, 1.0) if (p.fire_lvl >= 3 or (p.boost <= 0.0 and draft_fx > 0.05)) else (Color(1.0, 0.88, 0.55) if p.fire_lvl == 2 else Color(1.0, 0.97, 0.9))
 	speed_fx.material.set_shader_parameter("tint", st)
@@ -601,7 +602,7 @@ func refresh(dt := 0.016) -> void:
 	map.queue_redraw()
 
 func big(text: String, dur := 0.8) -> void:
-	big_l.text = text
+	big_l.text = UiKit.up(text)
 	if big_tw:
 		big_tw.kill()
 	big_l.scale = Vector2(0.5, 0.5)
@@ -612,7 +613,7 @@ func big(text: String, dur := 0.8) -> void:
 	big_tw.tween_property(big_l, "modulate:a", 0.0, 0.25)
 
 func toast(text: String) -> void:
-	toast_l.text = text
+	toast_l.text = UiKit.up(text)
 	if toast_tw:
 		toast_tw.kill()
 	toast_l.modulate.a = 1.0

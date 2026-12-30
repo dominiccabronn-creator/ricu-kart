@@ -242,6 +242,15 @@ func step(dt: float, c: Dictionary, tr: Track) -> void:
 					slide_perf = 0
 					backfire = 0.0
 					rel_grace = 0.0
+			elif drift_on and dlock and no_hang > 0.3 and abs(steer) > 0.22 and s > 12.0:
+				# Catch drift if the player begins steering during the hop (much smoother with phone tilt)
+				dr = 1 if steer > 0.0 else -1
+				meter = 0.0
+				over_t = 0.0
+				slide_n = 0
+				slide_perf = 0
+				backfire = 0.0
+				rel_grace = 0.0
 			yaw_t = steer * 1.88 * tk * turn * sf * airk
 		yaw_v = yaw_t
 		h -= yaw_v * dt

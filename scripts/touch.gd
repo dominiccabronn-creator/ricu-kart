@@ -113,6 +113,10 @@ func _layout() -> void:
 func _stick_radius() -> float:
 	return 62.0 * u
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		release_controls()
+
 func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch:
 		if not enabled:
@@ -123,15 +127,17 @@ func _input(e: InputEvent) -> void:
 			var b := _hit(e.position)
 			if b != "":
 				held[e.index] = b
-				_press(b, true)
+				_sync_held()
+				if b == "item":
+					item_pressed = true
 			elif not tilt and e.position.x < get_viewport_rect().size.x * 0.5 and stick_id == -1 and e.position.y > get_viewport_rect().size.y * 0.3:
 				stick_id = e.index
 				stick_origin = e.position
 				stick_pos = e.position
 		else:
 			if held.has(e.index):
-				_press(held[e.index], false)
 				held.erase(e.index)
+				_sync_held()
 			if e.index == stick_id:
 				stick_id = -1
 				steer = 0.0
@@ -149,31 +155,32 @@ func _input(e: InputEvent) -> void:
 			steer = signf(n) * pow(mag, 1.15)
 			queue_redraw()
 		elif held.has(e.index):
+			var cur: String = held[e.index]
+			# Release hysteresis (1.55x radius) so slight thumb wobble while drifting/tilting does not drop the button.
+			if buttons.has(cur) and e.position.distance_to(buttons[cur]["c"]) < float(buttons[cur]["r"]) * 1.55:
+				return
 			var b := _hit(e.position)
-			if b != held[e.index]:
-				_press(held[e.index], false)
+			if b != cur:
 				held.erase(e.index)
 				if b != "":
 					held[e.index] = b
-					_press(b, true)
+				_sync_held()
+				if b == "item":
+					item_pressed = true
 				queue_redraw()
 
 func _hit(p: Vector2) -> String:
 	for k in buttons:
-		if p.distance_to(buttons[k]["c"]) < buttons[k]["r"] * 1.15:
+		if p.distance_to(buttons[k]["c"]) < float(buttons[k]["r"]) * 1.2:
 			return k
 	return ""
 
-func _press(b: String, on: bool) -> void:
-	match b:
-		"drift", "drift2":
-			drift = on or _is_down("drift") or _is_down("drift2")
-		"turbo": turbo = on
-		"brake": brake = on
-		"gas": gas = on
-		"item":
-			if on:
-				item_pressed = true
+## Recomputes all held button flags from the active touch dictionary (always called AFTER mutating `held`).
+func _sync_held() -> void:
+	drift = _is_down("drift") or _is_down("drift2")
+	turbo = _is_down("turbo")
+	brake = _is_down("brake")
+	gas = _is_down("gas")
 
 func _is_down(b: String) -> bool:
 	return held.values().has(b)
@@ -193,7 +200,7 @@ func _draw() -> void:
 			draw_line(c, c + Vector2(cos(ang), sin(ang)) * r, Color(1, 1, 1, 0.6), 4.0 * u, true)
 		draw_circle(c + Vector2(sin(a), -cos(a)) * r, 5.5 * u, Color.html("ffcf3a"))
 		if not tilt_ok:
-			_text(c + Vector2(0, -r - 14 * u), "fără senzor de înclinare", 16.0 * u)
+			_text(c + Vector2(0, -r - 14 * u), "FĂRĂ SENZOR DE ÎNCLINARE", 16.0 * u)
 	else:
 		var r := _stick_radius()
 		draw_circle(stick_origin, r + 4.0 * u, Color(0.03, 0.06, 0.12, 0.36))
@@ -213,6 +220,8 @@ func _draw() -> void:
 		var rad: float = b["r"]
 		var base_c: Color = b["col"]
 		var c: Vector2 = b["c"] + (Vector2(0, 3.5 * u) if down else Vector2.ZERO)
+		if down:
+			draw_circle(c, rad + 9.0 * u, Color(base_c.r, base_c.g, base_c.b, 0.32))
 		draw_circle(b["c"] + Vector2(0, 6.5 * u), rad + 2.0 * u, Color(0, 0, 0, 0.42))
 		draw_circle(b["c"] + Vector2(0, 3.5 * u), rad, base_c.darkened(0.42))
 		var face := base_c.lightened(0.18) if down else base_c
@@ -222,7 +231,8 @@ func _draw() -> void:
 		_text(c + Vector2(0, rad * 0.1), b["label"], rad * 0.35)
 
 func _text(c: Vector2, s: String, size: float) -> void:
+	var ut := UiKit.up(s)
 	var fs := int(size)
-	var w := UiKit.title_font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	draw_string_outline(UiKit.title_font, c + Vector2(-w / 2.0, fs * 0.35), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color(0, 0, 0, 0.55))
-	draw_string(UiKit.title_font, c + Vector2(-w / 2.0, fs * 0.35), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+	var w := UiKit.title_font.get_string_size(ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	draw_string_outline(UiKit.title_font, c + Vector2(-w / 2.0, fs * 0.35), ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color(0, 0, 0, 0.55))
+	draw_string(UiKit.title_font, c + Vector2(-w / 2.0, fs * 0.35), ut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)

@@ -9,10 +9,15 @@ static func fonts() -> void:
 		title_font = Game.title_font
 		body_font = load("res://assets/fonts/Nunito.ttf")
 
+## Converts any UI string to uppercase including Romanian diacritics (Ă, Â, Î, Ș, Ț).
+static func up(text: String) -> String:
+	return text.to_upper().replace("ă", "Ă").replace("â", "Â").replace("î", "Î").replace("ș", "Ș").replace("ț", "Ț").replace("ş", "Ş").replace("ţ", "Ţ")
+
 static func label(text: String, size: int, color := Color.WHITE, outline := 10, title := true) -> Label:
 	fonts()
 	var l := Label.new()
-	l.text = text
+	l.uppercase = true
+	l.text = up(text)
 	var ls := LabelSettings.new()
 	ls.font = title_font if title else body_font
 	ls.font_size = size
@@ -30,7 +35,7 @@ static func label(text: String, size: int, color := Color.WHITE, outline := 10, 
 static func button(text: String, color := Color.html("ff8a1f"), size := 30, min_w := 240.0) -> Button:
 	fonts()
 	var b := Button.new()
-	b.text = text
+	b.text = up(text)
 	b.custom_minimum_size = Vector2(min_w, 64)
 	b.add_theme_font_override("font", title_font)
 	b.add_theme_font_size_override("font_size", size)
@@ -90,6 +95,43 @@ static func panel(color := Color(0.03, 0.1, 0.16, 0.78), radius := 20) -> PanelC
 	sb.content_margin_bottom = 16
 	p.add_theme_stylebox_override("panel", sb)
 	return p
+
+## Styles a ScrollContainer's vertical scrollbar to be wide, high-contrast, and easy to drag on touchscreens.
+static func style_scrollbar(sc: ScrollContainer, bar_w := 30.0) -> void:
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	sc.scroll_deadzone = 12
+	sc.follow_focus = true
+	var vbar := sc.get_v_scroll_bar()
+	vbar.custom_minimum_size = Vector2(bar_w, 0)
+	vbar.mouse_filter = Control.MOUSE_FILTER_STOP
+	var rail := StyleBoxFlat.new()
+	rail.bg_color = Color(0.03, 0.08, 0.16, 0.88)
+	rail.set_corner_radius_all(14)
+	rail.set_border_width_all(2)
+	rail.border_color = Color(1.0, 0.84, 0.32, 0.55)
+	rail.content_margin_left = 4
+	rail.content_margin_right = 4
+	rail.content_margin_top = 4
+	rail.content_margin_bottom = 4
+	vbar.add_theme_stylebox_override("scroll", rail)
+	vbar.add_theme_stylebox_override("scroll_focus", rail)
+	var states := {
+		"grabber": [Color.html("ffae24"), Color.html("5a2a04")],
+		"grabber_highlight": [Color.html("ffd24a"), Color.html("5a2a04")],
+		"grabber_pressed": [Color.html("ff8a1f"), Color.html("fff0a0")],
+	}
+	for st in states:
+		var gb := StyleBoxFlat.new()
+		gb.bg_color = states[st][0]
+		gb.set_corner_radius_all(11)
+		gb.set_border_width_all(2)
+		gb.border_color = states[st][1]
+		gb.content_margin_left = 10
+		gb.content_margin_right = 10
+		gb.content_margin_top = 18
+		gb.content_margin_bottom = 18
+		vbar.add_theme_stylebox_override(st, gb)
 
 ## draws a vibrant 2D CNK Wumpa fruit icon centred at c with radius r
 static func draw_wumpa(ci: CanvasItem, c: Vector2, r: float) -> void:
