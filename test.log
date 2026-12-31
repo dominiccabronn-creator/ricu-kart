@@ -1,0 +1,133 @@
+Godot Engine v4.4.1.stable.official.49a5bc7b6 - https://godotengine.org
+
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+WARNING: Nodes with non-equal opposite anchors will have their size overridden after _ready(). 
+If you want to set size, change the anchors or consider using set_deferred().
+     at: _set_size (scene/gui/control.cpp:1443)
+WARNING: Nodes with non-equal opposite anchors will have their size overridden after _ready(). 
+If you want to set size, change the anchors or consider using set_deferred().
+     at: _set_size (scene/gui/control.cpp:1443)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+SCRIPT ERROR: Trying to assign an array of type "Array" to a variable of type "Array[int]".
+          at: Track._safe_arch_idx (res://scripts/track.gd:358)
+CI_FLOW_PASSED: menu, pilot, track+Inainte, race, boost/item/pause, VisualFx pool+shadows+quality+shake, trial, cup, and all 18 tracks OK
+WARNING: ObjectDB instances leaked at exit (run with --verbose for details).
+     at: cleanup (core/object/object.cpp:2378)
+ERROR: 3 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:614)
