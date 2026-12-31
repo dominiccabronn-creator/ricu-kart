@@ -27,6 +27,8 @@ var f_bridge := PackedByteArray()
 var f_gap := PackedByteArray()
 var f_carve := PackedByteArray()
 var bridge_style := {}
+var pier_points: Array = []   # [[bridge_i, x, z], ...] for CI clearance verification
+var arch_indices: Array[int] = []
 
 # ---------------------------------------------------------------- geometry
 func build(d: Dictionary) -> void:
@@ -35,6 +37,8 @@ func build(d: Dictionary) -> void:
 	half = d["width"] * 0.5
 	grip = d.get("grip", 1.0)
 	rng.seed = hash(d["name"])
+	pier_points.clear()
+	arch_indices.clear()
 	_sample(d["pts"])
 	_flags()
 	_environment()
@@ -68,12 +72,17 @@ func _curve_signs() -> void:
 			var si := (i + k * 7) % N
 			if f_tunnel[si] or f_gap[si] or f_bridge[si]:
 				continue
+			var sp := pos_at(si, out_side * (half + 2.35), 0.0)
+			if _hits_other_road(sp.x, sp.z, si, half + 2.6, 22):
+				continue
 			placements.append([si, out_side, turn_dir])
 		for tk in 4:
 			var ti := (i - 3 + tk * 4 + N) % N
 			if f_tunnel[ti] or f_gap[ti] or f_bridge[ti]:
 				continue
 			var tp := pos_at(ti, out_side * (half + 1.88), 0.0)
+			if _hits_other_road(tp.x, tp.z, ti, half + 2.4, 22):
+				continue
 			tire_tfs.append(Transform3D(Basis(Vector3.UP, heading_at(ti)), tp))
 	if placements.is_empty():
 		return
@@ -142,8 +151,11 @@ func _sector_landmarks() -> void:
 		if f_tunnel[i] or f_gap[i] or f_bridge[i]:
 			continue
 		for side in [-1, 1]:
+			var lp := Vector3(px[i] + nx[i] * side * (half + 3.4), py[i], pz[i] + nz[i] * side * (half + 3.4))
+			if _hits_other_road(lp.x, lp.z, i, half + 3.2, 22):
+				continue
 			var frame := Node3D.new()
-			frame.position = Vector3(px[i] + nx[i] * side * (half + 3.4), py[i], pz[i] + nz[i] * side * (half + 3.4))
+			frame.position = lp
 			frame.rotation.y = heading_at(i)
 			add_child(frame)
 			var cdisc := VisualFx.make_contact_disc(3.2, 3.2)
@@ -322,6 +334,80 @@ func off_track(x: float, z: float, margin: float) -> bool:
 		if (x - px[i]) * (x - px[i]) + (z - pz[i]) * (z - pz[i]) < m2:
 			return false
 	return true
+
+## Returns true if world point (x, z) lies horizontally within `margin` metres of any OTHER road segment
+## at least `min_span` samples away from `exclude_i` (prevents bridge piers, poles, signs, or arches from
+## intruding into a lower/crossing roadway).
+func _hits_other_road(x: float, z: float, exclude_i: int, margin: float, min_span := 22) -> bool:
+	var m2 := margin * margin
+	for j in range(0, N, 2):
+		var d_idx := mini(posmod(j - exclude_i, N), posmod(exclude_i - j, N))
+		if d_idx < min_span:
+			continue
+		var dx := x - px[j]
+		var dz := z - pz[j]
+		if dx * dx + dz * dz < m2:
+			return true
+	return false
+
+## Finds the nearest sample to `start_i` that is on open ground (not tunnel/bridge/gap),
+## away from the start line, and clear of any crossing/adjacent road at both arch feet.
+func _safe_arch_idx(start_i: int, min_from_start := 26) -> int:
+	var max_search := int(N / 4)
+	for step in range(0, max_search, 2):
+		var offsets: Array[int] = [0] if step == 0 else [step, -step]
+		for off in offsets:
+			var k := posmod(start_i + off, N)
+			if mini(k, N - k) < min_from_start:
+				continue
+			var ok := true
+			for d in [-3, 0, 3]:
+				var kd := posmod(k + int(d), N)
+				if f_tunnel[kd] == 1 or f_bridge[kd] == 1 or f_gap[kd] == 1:
+					ok = false
+					break
+			if not ok:
+				continue
+			for s in [-1.0, 1.0]:
+				var fp := pos_at(k, s * (half + 2.0), 0.0)
+				if _hits_other_road(fp.x, fp.z, k, half + 3.4, 22):
+					ok = false
+					break
+			if ok:
+				return k
+	return -1
+
+## Builds an upper semicircular arch tube in the XY plane (feet grounded near y = 0, never hanging underground).
+func _half_arch_mesh(r_in: float, r_out: float, y_scale := 0.75, segs := 28, tube_segs := 10) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var R := (r_in + r_out) * 0.5
+	var r := (r_out - r_in) * 0.5
+	var a_min := -0.04
+	var a_max := PI + 0.04
+	for i in segs:
+		var a0 := lerpf(a_min, a_max, float(i) / float(segs))
+		var a1 := lerpf(a_min, a_max, float(i + 1) / float(segs))
+		var c0 := Vector3(R * cos(a0), R * sin(a0) * y_scale, 0.0)
+		var c1 := Vector3(R * cos(a1), R * sin(a1) * y_scale, 0.0)
+		var r0 := Vector2(cos(a0), sin(a0)).normalized()
+		var r1 := Vector2(cos(a1), sin(a1)).normalized()
+		for j in tube_segs:
+			var b0 := TAU * float(j) / float(tube_segs)
+			var b1 := TAU * float(j + 1) / float(tube_segs)
+			var o00 := Vector3(r0.x * cos(b0), r0.y * cos(b0), sin(b0))
+			var o01 := Vector3(r0.x * cos(b1), r0.y * cos(b1), sin(b1))
+			var o10 := Vector3(r1.x * cos(b0), r1.y * cos(b0), sin(b0))
+			var o11 := Vector3(r1.x * cos(b1), r1.y * cos(b1), sin(b1))
+			var p00 := c0 + o00 * r
+			var p01 := c0 + o01 * r
+			var p10 := c1 + o10 * r
+			var p11 := c1 + o11 * r
+			var out := (o00 + o01 + o10 + o11).normalized()
+			_tri(st, p00, p10, p11, out)
+			_tri(st, p00, p11, p01, out)
+	st.generate_normals()
+	return st.commit()
 
 # ---------------------------------------------------------------- materials
 func _noise_tex(freq: float, seamless := true, normal := false, size := 256, ntype := FastNoiseLite.TYPE_SIMPLEX_SMOOTH) -> NoiseTexture2D:
@@ -1150,7 +1236,8 @@ func _distance_grid(only := PackedByteArray()) -> PackedFloat32Array:
 
 func _height_from(x: float, z: float, dedge: float, dcarve := 99.0) -> float:
 	var hn := hill_noise.get_noise_2d(x, z) * 0.5 + 0.5
-	var h := hn * hn * hill_amp * smoothstep(4.0, 34.0, dedge) - 0.06
+	var base_y := lerpf(-0.42, -0.06, smoothstep(1.5, 5.5, dedge))
+	var h := hn * hn * hill_amp * smoothstep(4.0, 34.0, dedge) + base_y
 	h = lerp(h, -6.0, 1.0 - smoothstep(2.0, 16.0, dcarve))
 	var r := Vector2(x - center.x, z - center.z).length()
 	h = lerp(h, -5.0, smoothstep(radius - 30.0, radius + 6.0, r))
@@ -1811,6 +1898,8 @@ func _trackside() -> void:
 	var tyre_col := []
 	var last_sign := -100
 	for i in range(0, N, 3):
+		if f_tunnel[i] or f_bridge[i] or f_gap[i]:
+			continue
 		var a := heading_at((i + N - 14) % N)
 		var b := heading_at((i + 14) % N)
 		var c := wrapf(b - a, -PI, PI)
@@ -1825,31 +1914,37 @@ func _trackside() -> void:
 		if pr.distance_to(pa) > pl.distance_to(pa):
 			sgn = -1.0
 		# tyre stacks every ~3 m on the outside of curves (city only; elsewhere the themed border does the job)
-		for h in (2 if urban else 0):
-			var lat: float = sgn * (half + 2.35)
-			tyre_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(px[i] + nx[i] * lat, py[i] + 0.22 + h * 0.42, pz[i] + nz[i] * lat)))
-			tyre_col.append(Color(0.12, 0.12, 0.13) if (i / 3 + h) % 3 != 0 else (Color(0.9, 0.15, 0.1) if sgn > 0 else Color(0.95, 0.95, 0.95)))
+		var lat_t: float = sgn * (half + 2.35)
+		var tx_p := px[i] + nx[i] * lat_t
+		var tz_p := pz[i] + nz[i] * lat_t
+		if not _hits_other_road(tx_p, tz_p, i, half + 2.4, 22):
+			for h in (2 if urban else 0):
+				tyre_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(tx_p, py[i] + 0.22 + h * 0.42, tz_p)))
+				tyre_col.append(Color(0.12, 0.12, 0.13) if (i / 3 + h) % 3 != 0 else (Color(0.9, 0.15, 0.1) if sgn > 0 else Color(0.95, 0.95, 0.95)))
 		if i - last_sign >= 15:
-			last_sign = i
-			var sign_n := Node3D.new()
 			var lat2: float = sgn * (half + 3.6)
-			sign_n.position = Vector3(px[i] + nx[i] * lat2, py[i], pz[i] + nz[i] * lat2)
-			sign_n.rotation.y = heading_at(i) + PI
-			add_child(sign_n)
-			var board := MeshInstance3D.new()
-			board.mesh = _box(2.4, 1.1, 0.1)
-			var bm: StandardMaterial3D = cm.duplicate()
-			if c > 0.0:
-				bm.uv1_scale = Vector3(-1, 1, 1)
-			board.material_override = bm
-			board.position = Vector3(0, 1.9, 0)
-			sign_n.add_child(board)
-			for s2 in [-0.9, 0.9]:
-				var post := MeshInstance3D.new()
-				post.mesh = _cyl(0.06, 0.06, 1.6, 6)
-				post.material_override = post_m
-				post.position = Vector3(s2, 0.8, 0)
-				sign_n.add_child(post)
+			var sx_p := px[i] + nx[i] * lat2
+			var sz_p := pz[i] + nz[i] * lat2
+			if not _hits_other_road(sx_p, sz_p, i, half + 2.8, 22):
+				last_sign = i
+				var sign_n := Node3D.new()
+				sign_n.position = Vector3(sx_p, py[i], sz_p)
+				sign_n.rotation.y = heading_at(i) + PI
+				add_child(sign_n)
+				var board := MeshInstance3D.new()
+				board.mesh = _box(2.4, 1.1, 0.1)
+				var bm: StandardMaterial3D = cm.duplicate()
+				if c > 0.0:
+					bm.uv1_scale = Vector3(-1, 1, 1)
+				board.material_override = bm
+				board.position = Vector3(0, 1.9, 0)
+				sign_n.add_child(board)
+				for s2 in [-0.9, 0.9]:
+					var post := MeshInstance3D.new()
+					post.mesh = _cyl(0.06, 0.06, 1.6, 6)
+					post.material_override = post_m
+					post.position = Vector3(s2, 0.8, 0)
+					sign_n.add_child(post)
 	var tyre := TorusMesh.new()
 	tyre.inner_radius = 0.22
 	tyre.outer_radius = 0.48
@@ -1861,15 +1956,19 @@ func _trackside() -> void:
 	tm.roughness = 0.75
 	tyre.material = tm
 	_multi("tyre", tyre_tf, true, tyre_col, tyre)
-	# flag poles with pennants along straights
+	# flag poles with pennants along open ground stretches (never inside tunnels, over gaps, or on bridges)
 	var pole_tf := []
 	var flag_tf := []
 	var flag_col := []
 	var fcols := [Color.html("e5392b"), Color.html("ffcf3a"), Color.html("2f7de0"), Color.html("2f9e44"), Color.html("ff8a1f")]
 	for i in range(8, N, 22):
+		if f_tunnel[i] or f_bridge[i] or f_gap[i]:
+			continue
 		for s in [-1.0, 1.0]:
 			var lat: float = s * (half + 2.9)
 			var p := Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat)
+			if _hits_other_road(p.x, p.z, i, half + 2.5, 22):
+				continue
 			pole_tf.append(Transform3D(Basis.IDENTITY, p + Vector3(0, 2.2, 0)))
 			var f := Transform3D(Basis(Vector3.UP, heading_at(i)), p + Vector3(0, 3.9, 0)).translated_local(Vector3(0.62, 0, 0))
 			flag_tf.append(f)
@@ -1883,14 +1982,18 @@ func _trackside() -> void:
 	flag.subdivide_depth = 2
 	flag.material = _shader_mat(FLAG_SHADER)
 	_multi("flag", flag_tf, true, flag_col, flag)
-	# glowing torches for jungle temples and the volcano
+	# glowing torches for jungle temples and the volcano (open ground only)
 	if theme.get("torches", false):
 		var tt := []
 		var ft := []
 		for i in range(12, N, 30):
+			if f_tunnel[i] or f_bridge[i] or f_gap[i]:
+				continue
 			for s in [-1.0, 1.0]:
 				var lat: float = s * (half + 2.4)
 				var p := Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat)
+				if _hits_other_road(p.x, p.z, i, half + 2.4, 22):
+					continue
 				tt.append(Transform3D(Basis.IDENTITY, p + Vector3(0, 1.1, 0)))
 				ft.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.4, 1)), p + Vector3(0, 2.45, 0)))
 		var tor := _cyl(0.18, 0.1, 2.2, 8)
@@ -1899,12 +2002,17 @@ func _trackside() -> void:
 		var fl := _sph(0.28, 10, 6)
 		fl.material = _mat("ff9a2a", 0.5, 6.0)
 		_multi("fire", ft, false, [], fl)
-	# two extra themed arches around the lap
+	# two extra themed arches around the lap, snapped to open ground away from bridges/tunnels/crossings
 	var arch_cols: Array = theme.get("arch", ["2f7de0", "ffcf3a"])
-	_arch(int(N * 0.34), arch_cols[0], def["name"].to_upper())
-	_arch(int(N * 0.67), arch_cols[1], "RICU KART")
+	var a1 := _safe_arch_idx(int(N * 0.34))
+	if a1 >= 0:
+		_arch(a1, arch_cols[0], def["name"].to_upper())
+	var a2 := _safe_arch_idx(int(N * 0.67))
+	if a2 >= 0 and (a1 < 0 or mini(posmod(a2 - a1, N), posmod(a1 - a2, N)) > 40):
+		_arch(a2, arch_cols[1], "RICU KART")
 
 func _arch(i: int, color: String, text: String) -> void:
+	arch_indices.append(i)
 	var arch := Node3D.new()
 	arch.position = Vector3(px[i], py[i], pz[i])
 	arch.rotation.y = atan2(tx[i], tz[i])
@@ -1918,17 +2026,10 @@ func _arch(i: int, color: String, text: String) -> void:
 		pl.material_override = plinth_m
 		pl.position = Vector3(s * (half + 2.0), 0.55, 0)
 		arch.add_child(pl)
-	var shape := TorusMesh.new()
-	shape.inner_radius = half + 1.6
-	shape.outer_radius = half + 2.4
-	shape.rings = 48
-	shape.ring_segments = 10
 	var mi := MeshInstance3D.new()
-	mi.mesh = shape
+	mi.mesh = _half_arch_mesh(half + 1.6, half + 2.4, 0.75, 28, 10)
 	mi.material_override = mat
-	mi.rotation.x = PI / 2
 	mi.position.y = 0.0
-	mi.scale = Vector3(1, 1, 0.75)
 	arch.add_child(mi)
 	var crown := MeshInstance3D.new()
 	crown.mesh = _box(5.6, 0.4, 1.05)
@@ -2115,19 +2216,15 @@ func _tunnels() -> void:
 		st.generate_normals()
 		var mi := _add_mesh(st.commit(), rock, true)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-		# portal frames at both ends
+		# portal frames at both ends (upper semicircle only so nothing protrudes below the road)
+		var portal_mesh := _half_arch_mesh(W, W + 1.6, H / W, 24, 8)
+		var portal_mat := _mat(theme["arch"][0], 0.5, 0.6 if theme.get("neon", false) else 0.0)
 		for e in [r[0], r[1]]:
 			var fr := MeshInstance3D.new()
-			var tor := TorusMesh.new()
-			tor.inner_radius = W
-			tor.outer_radius = W + 1.6
-			tor.rings = 32
-			tor.ring_segments = 8
-			fr.mesh = tor
-			fr.material_override = _mat(theme["arch"][0], 0.5, 0.6 if theme.get("neon", false) else 0.0)
+			fr.mesh = portal_mesh
+			fr.material_override = portal_mat
 			fr.position = Vector3(px[e], py[e] - 0.3, pz[e])
-			fr.rotation = Vector3(PI / 2, atan2(tx[e], tz[e]), 0)
-			fr.scale = Vector3(1, 1, H / W)
+			fr.rotation = Vector3(0, atan2(tx[e], tz[e]), 0)
 			add_child(fr)
 	var lamp := _box(0.6, 0.18, 2.4)
 	lamp.material = _mat("ffd890", 0.4, 5.0)
@@ -2146,36 +2243,41 @@ func _tunnels() -> void:
 				_multi(key, cover[key], true, [], m)
 
 func _bridges() -> void:
-	var piers := []
-	var style := ""
+	var by_style := {}
 	for i in range(0, N, 9):
 		if f_bridge[i] == 0 or f_gap[i] == 1:
 			continue
-		style = bridge_style.get(i, "wood")
+		var st: String = bridge_style.get(i, "wood")
+		# Clearance margin covers lower road half-width + kerb + border + pier half-width so piers never stand on lower roads.
+		var clear_r := half + KERB_W + (1.8 if st == "stone" else 1.35)
 		for s in [-1.0, 1.0]:
 			var lat: float = s * (half - 0.5)
 			var x := px[i] + nx[i] * lat
 			var z := pz[i] + nz[i] * lat
-			var bottom := -6.0
+			if _hits_other_road(x, z, i, clear_r, 20):
+				continue
+			var bottom := minf(-6.0, terrain_h(x, z) - 1.5)
 			var top := py[i] - 0.6
 			var h := top - bottom
 			if h < 0.5:
 				continue
-			piers.append(Transform3D(Basis(Vector3.UP, heading_at(i)).scaled(Vector3(1, h, 1)), Vector3(x, bottom + h * 0.5, z)))
-	if piers.is_empty():
-		return
-	var pm: Mesh
-	match style:
-		"metal":
-			pm = _box(0.9, 1.0, 0.9)
-			pm.material = _mat("4a5260", 0.35, 0.0, 0.8)
-		"stone":
-			pm = _box(1.6, 1.0, 2.2)
-			pm.material = _mat("9a948a", 0.9)
-		_:
-			pm = _cyl(0.38, 0.42, 1.0, 10)
-			pm.material = _mat("6b4a2a", 0.85)
-	_multi("pier", piers, true, [], pm)
+			if not by_style.has(st):
+				by_style[st] = []
+			by_style[st].append(Transform3D(Basis(Vector3.UP, heading_at(i)).scaled(Vector3(1, h, 1)), Vector3(x, bottom + h * 0.5, z)))
+			pier_points.append([i, x, z])
+	for st in by_style:
+		var pm: Mesh
+		match st:
+			"metal":
+				pm = _box(0.9, 1.0, 0.9)
+				pm.material = _mat("4a5260", 0.35, 0.0, 0.8)
+			"stone":
+				pm = _box(1.6, 1.0, 2.2)
+				pm.material = _mat("9a948a", 0.9)
+			_:
+				pm = _cyl(0.38, 0.42, 1.0, 10)
+				pm.material = _mat("6b4a2a", 0.85)
+		_multi("pier_" + String(st), by_style[st], true, [], pm)
 
 func _ramps_visual() -> void:
 	var img := Image.create(16, 16, false, Image.FORMAT_RGB8)
@@ -2424,6 +2526,8 @@ func _lab() -> void:
 				continue
 			var lat: float = s * (half + 5.0)
 			var p := Vector3(px[j] + nx[j] * lat, py[j] + 5.5, pz[j] + nz[j] * lat)
+			if not off_track(p.x, p.z, half + 2.5):
+				continue
 			pipe_tf.append(Transform3D(Basis(Vector3.UP, heading_at(j)) * Basis(Vector3.RIGHT, PI * 0.5), p))
 			if j % 15 == 0:
 				post_tf.append(Transform3D(Basis.IDENTITY, Vector3(p.x, py[j] + 2.75, p.z)))
@@ -2466,14 +2570,21 @@ func _stadium() -> void:
 			var a := heading_at(j)
 			var b := heading_at((j + 24) % N)
 			var lat: float = s * (half + 10.0)
-			var x := px[j] + nx[j] * lat
-			var z := pz[j] + nz[j] * lat
-			var k := nearest_global(x, z)
-			var clear := absf(lat_of(k, x, z)) > half + 7.0
-			var x2 := px[(j + 12) % N] + nx[(j + 12) % N] * lat
-			var z2 := pz[(j + 12) % N] + nz[(j + 12) % N] * lat
-			clear = clear and absf(lat_of(nearest_global(x2, z2), x2, z2)) > half + 7.0
-			if absf(wrapf(b - a, -PI, PI)) < 0.2 and f_bridge[j] == 0 and clear:
+			var lat_back: float = s * (half + 16.2)
+			var j6 := (j + 6) % N
+			var j12 := (j + 12) % N
+			var clear := f_bridge[j] == 0 and f_bridge[j6] == 0 and f_bridge[j12] == 0
+			if clear:
+				for chk_i: int in [j, j6, j12]:
+					for chk_lat: float in [lat, lat_back]:
+						var cx: float = px[chk_i] + nx[chk_i] * chk_lat
+						var cz: float = pz[chk_i] + nz[chk_i] * chk_lat
+						if not off_track(cx, cz, half + 4.5):
+							clear = false
+							break
+					if not clear:
+						break
+			if absf(wrapf(b - a, -PI, PI)) < 0.2 and clear:
 				var mid := (j + 6) % N
 				var p := Vector3(px[mid] + nx[mid] * lat, terrain_h(px[mid] + nx[mid] * lat, pz[mid] + nz[mid] * lat) - 0.3, pz[mid] + nz[mid] * lat)
 				var yaw := heading_at(mid) + (0.0 if s > 0 else PI)
@@ -2524,9 +2635,11 @@ func _ruins() -> void:
 	var gates := [0.06, 0.29, 0.5, 0.72, 0.88]
 	for f in gates:
 		var i := idx_at(f)
-		if f_tunnel[i] == 1 or f_bridge[i] == 1:
+		if f_tunnel[i] == 1 or f_bridge[i] == 1 or f_gap[i] == 1:
 			continue
 		var w := half + 3.2
+		if _hits_other_road(px[i] + nx[i] * w, pz[i] + nz[i] * w, i, half + 3.2, 22) or _hits_other_road(px[i] - nx[i] * w, pz[i] - nz[i] * w, i, half + 3.2, 22):
+			continue
 		var yaw := heading_at(i)
 		for s in [-1.0, 1.0]:
 			var p := Vector3(px[i] + nx[i] * s * w, py[i], pz[i] + nz[i] * s * w)
@@ -2537,21 +2650,30 @@ func _ruins() -> void:
 		var lin := Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(w * 2.0 + 3.0, 1.6, 2.4))
 		blk_tf.append(Transform3D(lin, Vector3(px[i], py[i] + 10.6, pz[i])))
 		blk_c.append(Color(1.0, 0.97, 0.9))
-	# broken colonnades every ~60 m, set back from the road
+	# broken colonnades every ~60 m, set back from the road (never intruding onto roads, bridges, or tunnels)
 	for i in range(30, N, 60):
 		if f_tunnel[i] == 1 or f_bridge[i] == 1:
 			continue
 		var s := 1.0 if (i / 60) % 2 == 0 else -1.0
 		for k in 4:
 			var j := (i + k * 6) % N
+			if f_tunnel[j] == 1 or f_bridge[j] == 1 or f_gap[j] == 1:
+				continue
 			var lat := s * (half + 9.0)
+			var cx := px[j] + nx[j] * lat
+			var cz := pz[j] + nz[j] * lat
+			if not off_track(cx, cz, half + 3.4):
+				continue
 			var h := rng.randf_range(2.5, 8.0)
-			var p := Vector3(px[j] + nx[j] * lat, terrain_h(px[j] + nx[j] * lat, pz[j] + nz[j] * lat), pz[j] + nz[j] * lat)
+			var p := Vector3(cx, terrain_h(cx, cz), cz)
 			col_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.3, h, 1.3)), p))
 			col_c.append(Color.WHITE * rng.randf_range(0.85, 1.05))
 			if k % 2 == 0:
-				blk_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(0.2, 0.5)).scaled(Vector3(1.4, 1.4, 1.4)), p + Vector3(rng.randf_range(-2, 2), 0.3, rng.randf_range(-2, 2))))
-				blk_c.append(Color.WHITE * 0.9)
+				var rx := cx + rng.randf_range(-2.0, 2.0)
+				var rz := cz + rng.randf_range(-2.0, 2.0)
+				if off_track(rx, rz, half + 2.8):
+					blk_tf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(0.2, 0.5)).scaled(Vector3(1.4, 1.4, 1.4)), Vector3(rx, terrain_h(rx, rz) + 0.3, rz)))
+					blk_c.append(Color.WHITE * 0.9)
 	var cm := _cyl(0.5, 0.56, 1.0, 12)
 	var cst := SurfaceTool.new()
 	cst.create_from(cm, 0)
@@ -2639,15 +2761,17 @@ func _city() -> void:
 		lb.position = n[0]
 		lb.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 		add_child(lb)
-	# street lamps and neon arches
+	# street lamps and neon arches (skip any pole/arch foot that would clip a crossing road)
 	var poles := []
 	var heads := []
 	for i in range(4, N, 16):
-		if f_tunnel[i] or f_bridge[i]:
+		if f_tunnel[i] or f_bridge[i] or f_gap[i]:
 			continue
 		for s in [-1.0, 1.0]:
 			var lat: float = s * (half + 2.6)
 			var p := Vector3(px[i] + nx[i] * lat, py[i], pz[i] + nz[i] * lat)
+			if _hits_other_road(p.x, p.z, i, half + 2.5, 22):
+				continue
 			poles.append(Transform3D(Basis.IDENTITY, p + Vector3(0, 3.5, 0)))
 			heads.append(Transform3D(Basis(Vector3.UP, heading_at(i)), p + Vector3(-nx[i] * s * 1.1, 7.0, -nz[i] * s * 1.1)))
 	var pole := _cyl(0.1, 0.14, 7.0, 8)
@@ -2656,16 +2780,13 @@ func _city() -> void:
 	var head := _box(0.6, 0.25, 2.4)
 	head.material = _mat("e8f0ff", 0.3, 6.0)
 	_multi("chead", heads, false, [], head)
+	var neon_ring_mesh := _half_arch_mesh(half + 1.8, half + 2.3, 0.7, 28, 8)
 	for k in 5:
-		var i := int(N * (0.1 + k * 0.19)) % N
-		if f_tunnel[i] or f_bridge[i]:
+		var i := _safe_arch_idx(int(N * (0.1 + k * 0.19)) % N, 20)
+		if i < 0:
 			continue
 		var ring := MeshInstance3D.new()
-		var tor := TorusMesh.new()
-		tor.inner_radius = half + 1.8
-		tor.outer_radius = half + 2.3
-		tor.rings = 48
-		ring.mesh = tor
+		ring.mesh = neon_ring_mesh
 		var c: Color = cols[k % cols.size()]
 		var mt := StandardMaterial3D.new()
 		mt.albedo_color = c / 3.0
@@ -2675,8 +2796,7 @@ func _city() -> void:
 		mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		ring.material_override = mt
 		ring.position = Vector3(px[i], py[i], pz[i])
-		ring.rotation = Vector3(PI / 2, atan2(tx[i], tz[i]), 0)
-		ring.scale = Vector3(1, 1, 0.7)
+		ring.rotation = Vector3(0, atan2(tx[i], tz[i]), 0)
 		add_child(ring)
 
 ## farthest open spot on the island's edge (for a landmark that must not touch the track)

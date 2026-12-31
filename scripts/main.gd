@@ -287,13 +287,22 @@ func _run_ci_flow() -> void:
 		return
 	_end_race()
 	await get_tree().process_frame
-	# 6. Verify all 18 tracks build cleanly
+	# 6. Verify all 18 tracks build cleanly with zero bridge-pier/arch road intrusions
 	for ti in TrackData.TRACKS.size():
 		var tr := Track.new()
 		add_child(tr)
 		tr.build(TrackData.TRACKS[ti])
 		if not _ci_assert(tr.N > 100 and tr.sun != null and tr.env != null, "Track %d failed to build" % ti):
 			return
+		for pp in tr.pier_points:
+			var pi_i: int = pp[0]
+			var px_p: float = pp[1]
+			var pz_p: float = pp[2]
+			if not _ci_assert(not tr._hits_other_road(px_p, pz_p, pi_i, tr.half + Track.KERB_W + 1.1, 20), "Track %d (%s) bridge pier at i=%d intrudes into another road!" % [ti, TrackData.TRACKS[ti]["name"], pi_i]):
+				return
+		for ai in tr.arch_indices:
+			if not _ci_assert(tr.f_tunnel[ai] == 0 and tr.f_bridge[ai] == 0 and tr.f_gap[ai] == 0, "Track %d (%s) arch at i=%d lands on tunnel/bridge/gap!" % [ti, TrackData.TRACKS[ti]["name"], ai]):
+				return
 		tr.queue_free()
 	await get_tree().process_frame
 	print("CI_FLOW_PASSED: menu, pilot, track+Inainte, race, boost/item/pause, VisualFx pool+shadows+quality+shake, trial, cup, and all 18 tracks OK")
