@@ -355,8 +355,9 @@ func _hits_other_road(x: float, z: float, exclude_i: int, margin: float, min_spa
 func _safe_arch_idx(start_i: int, min_from_start := 26) -> int:
 	var max_search := int(N / 4)
 	for step in range(0, max_search, 2):
-		var offsets: Array[int] = [0] if step == 0 else [step, -step]
-		for off in offsets:
+		var offsets: Array = [0] if step == 0 else [step, -step]
+		for off_v in offsets:
+			var off: int = off_v
 			var k := posmod(start_i + off, N)
 			if mini(k, N - k) < min_from_start:
 				continue
